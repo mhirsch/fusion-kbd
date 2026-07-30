@@ -68,13 +68,38 @@ Notes:
 - `fade`, `flash`, and `ripple` are **keypress-reactive** — they light up
   when you type.
 - `wave` (mode 3) is not supported by this controller's firmware.
-- Settings do not persist across reboots; the keyboard returns to its
-  firmware default. Re-run the command after boot (e.g. via Task
-  Scheduler at logon, if you want it automatic).
+
+## Saving a default (`--save`)
+
+The keyboard returns to its firmware default on every reboot. To make
+your preferred setting stick, save it once:
+
+```powershell
+fusionkbd.exe gradient FF0000 0000FF --save
+```
+
+`--save` can be added to any command, and only stores it if the command
+succeeded. From then on, running with **no arguments** reapplies it:
+
+```powershell
+fusionkbd.exe
+Applying saved configuration
+OK
+```
+
+The saved setting lives in `%APPDATA%\fusion-kbd\config.json` — it's
+plain JSON if you ever want to check or edit what's stored.
+
+### Apply automatically at logon
+
+1. Press `Win+R`, type `shell:startup`, press Enter
+2. Drop a shortcut to `fusionkbd.exe` into the folder that opens
+
+That's it — the exe runs with no arguments at every logon and applies
+your saved configuration. (A console window flashes briefly; harmless.)
 
 ## Building the exe yourself
 
-From the base folder of this repository you cloned:
 ```powershell
 pip install hidapi pyinstaller
 pyinstaller --onefile --name fusionkbd --icon fusion-kbd.ico windows/fusionkbd.py
@@ -94,3 +119,5 @@ on the same interface, then a commit header. Payload format is 128 key
 slots × 4 bytes, ordered `0x00, R, G, B`.
 
 The protocol was worked out on Linux (see the main README) by adapting
+[martin31821/fusion-kbd-controller](https://github.com/martin31821/fusion-kbd-controller)
+and verifying against the device's HID report descriptors.
