@@ -12,12 +12,24 @@ Usage:
   python fusionkbd.py alternate FF0000 0000FF  (alternating two colours)
   python fusionkbd.py gradient FF0000 0000FF   (gradient across keys)
   python fusionkbd.py off
+
+  Add --save to any command to store it as the default:
+  python fusionkbd.py gradient FF0000 0000FF --save
+
+  Run with no arguments to apply the saved default:
+  python fusionkbd.py
 """
 import hid
 import sys
+import os
+import json
 import time
 
 VID, PID = 0x1044, 0x7A3F
+
+CONFIG_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
+                          "fusion-kbd")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 MODES = {
     "static": 1, "breathing": 2, "fade": 4, "marquee": 5,
@@ -40,7 +52,6 @@ def make_header(kind, mode, speed, brightness, color, reserved2):
     return bytes(b)
 
 def open_control():
-    """Open the vendor control interface (usage page 0xFF01)."""
     for d in hid.enumerate(VID, PID):
         if d['usage_page'] == 0xFF01:
             dev = hid.device()
@@ -58,8 +69,6 @@ def send_preset(dev, mode, color, brightness=50, speed=5):
         raise RuntimeError("mode transfer failed")
 
 def send_custom(dev, payload):
-    """payload: 512 bytes. Config header -> 8x64B output reports -> commit.
-    All on the same 0xFF01 interface."""
     assert len(payload) == 512
     hdr = make_header(0x12, 1, 8, 0, 0, 0x00)
     if dev.send_feature_report(b'\x00' + hdr) <= 0:
@@ -90,7 +99,6 @@ def parse_hex(h):
                  f"Use RRGGBB (e.g. FF6600)")
 
 def make_payload(colors_by_slot):
-    """Byte order per key slot: 0x00, R, G, B (determined empirically)."""
     out = bytearray(512)
     for i, (r, g, b) in enumerate(colors_by_slot):
         out[i*4]   = 0x00
@@ -112,55 +120,103 @@ def gradient(c1, c2):
         for i in range(128)
     ])
 
+# ---------- saved defaults ----------
+
+def save_config(args):
+    """Store the resolved command-line args as the default."""
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, "w") as f:
+            json.dump({"args": args}, f, indent=2)
+        print(f"Saved as default: {' '.join(args)}")
+    except OSError as e:
+        print(f"Warning: could not save config: {e}", file=sys.stderr)
+
+def load_config():
+    """Return the saved default args, or None."""
+    try:
+        with open(CONFIG_FILE) as f:
+            data = json.load(f)
+        args = data.get("args")
+        if isinstance(args, list) and args:
+            return args
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
 # ---------- CLI ----------
+
+def run(args, dev):
+    """Execute a resolved command. args has no --save in it."""
+    cmd = args[0].lower()
+
+    if cmd == "off":
+        send_preset(dev, 1, 0, 0, 5)
+
+    elif cmd == "solid":
+        if len(args) < 2: sys.exit("Usage: fusionkbd solid RRGGBB")
+        send_custom(dev, solid(parse_hex(args[1])))
+
+    elif cmd == "alternate":
+        if len(args) < 3: sys.exit("Usage: fusionkbd alternate RRGGBB RRGGBB")
+        send_custom(dev, alternate(parse_hex(args[1]), parse_hex(args[2])))
+
+    elif cmd == "gradient":
+        if len(args) < 3: sys.exit("Usage: fusionkbd gradient RRGGBB RRGGBB")
+        send_custom(dev, gradient(parse_hex(args[1]), parse_hex(args[2])))
+
+    elif cmd == "wave":
+        sys.exit("wave (mode 3) is not supported on the 1044:7a3f controller.")
+
+    elif cmd in COLORS:
+        brightness = int(args[1]) if len(args) > 1 else 50
+        send_preset(dev, 1, COLORS[cmd], max(0, min(50, brightness)), 5)
+
+    elif cmd in MODES:
+        color = COLORS.get(args[1].lower(), 7) if len(args) > 1 else 7
+        brightness = int(args[2]) if len(args) > 2 else 50
+        speed = int(args[3]) if len(args) > 3 else 5
+        send_preset(dev, MODES[cmd], color,
+                    max(0, min(50, brightness)), max(1, min(10, speed)))
+
+    else:
+        print(f"Unknown command: '{cmd}'")
+        print(f"Modes:   {' '.join(MODES)}")
+        print(f"Colours: {' '.join(COLORS)}")
+        print(f"Custom:  solid / alternate / gradient + hex colours")
+        sys.exit(1)
 
 def main():
     args = sys.argv[1:]
-    if not args or args[0] in ("-h", "--help"):
+
+    if args and args[0] in ("-h", "--help"):
         print(__doc__); sys.exit(0)
 
-    cmd = args[0].lower()
+    # extract --save wherever it appears
+    do_save = "--save" in args
+    args = [a for a in args if a != "--save"]
+
+    if not args:
+        # no command: replay saved default
+        saved = load_config()
+        if saved is None:
+            print("No saved default. Run a command with --save first, e.g.:")
+            print("  fusionkbd neon --save")
+            print()
+            print(__doc__)
+            sys.exit(1)
+        args = saved
+        print(f"Applying saved default: {' '.join(args)}")
+
     dev = open_control()
     try:
-        if cmd == "off":
-            send_preset(dev, 1, 0, 0, 5)
-
-        elif cmd == "solid":
-            if len(args) < 2: sys.exit("Usage: fusionkbd.py solid RRGGBB")
-            send_custom(dev, solid(parse_hex(args[1])))
-
-        elif cmd == "alternate":
-            if len(args) < 3: sys.exit("Usage: fusionkbd.py alternate RRGGBB RRGGBB")
-            send_custom(dev, alternate(parse_hex(args[1]), parse_hex(args[2])))
-
-        elif cmd == "gradient":
-            if len(args) < 3: sys.exit("Usage: fusionkbd.py gradient RRGGBB RRGGBB")
-            send_custom(dev, gradient(parse_hex(args[1]), parse_hex(args[2])))
-
-        elif cmd == "wave":
-            sys.exit("wave (mode 3) is not supported on the 1044:7a3f controller.")
-
-        elif cmd in COLORS:
-            brightness = int(args[1]) if len(args) > 1 else 50
-            send_preset(dev, 1, COLORS[cmd], max(0, min(50, brightness)), 5)
-
-        elif cmd in MODES:
-            color = COLORS.get(args[1].lower(), 7) if len(args) > 1 else 7
-            brightness = int(args[2]) if len(args) > 2 else 50
-            speed = int(args[3]) if len(args) > 3 else 5
-            send_preset(dev, MODES[cmd], color,
-                        max(0, min(50, brightness)), max(1, min(10, speed)))
-
-        else:
-            print(f"Unknown command: '{cmd}'")
-            print(f"Modes:   {' '.join(MODES)}")
-            print(f"Colours: {' '.join(COLORS)}")
-            print(f"Custom:  solid / alternate / gradient + hex colours")
-            sys.exit(1)
-
+        run(args, dev)
         print("OK")
     finally:
         dev.close()
+
+    if do_save:
+        save_config(args)
 
 if __name__ == "__main__":
     main()
