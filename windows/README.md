@@ -74,6 +74,7 @@ Notes:
 
 ## Building the exe yourself
 
+From the base folder of this repository you cloned:
 ```powershell
 pip install hidapi pyinstaller
 pyinstaller --onefile --name fusionkbd --icon fusion-kbd.ico windows/fusionkbd.py
