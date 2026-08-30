@@ -1,0 +1,11 @@
+{
+  "active": "Static White",
+  "profiles": {
+    "Off": { "type": "off", "brightness": 0 },
+    "Static White": { "type": "preset", "mode": 1, "color": 7, "brightness": 50, "speed": 5 },
+    "Breathing Blue": { "type": "preset", "mode": 2, "color": 4, "brightness": 50, "speed": 5 },
+    "Neon": { "type": "preset", "mode": 8, "color": 0, "brightness": 50, "speed": 5 },
+    "Ocean": { "type": "gradient", "color1": "#0066FF", "color2": "#00FFCC", "brightness": 50 },
+    "Fire": { "type": "gradient", "color1": "#FF3300", "color2": "#FFCC00", "brightness": 50 }
+  }
+}

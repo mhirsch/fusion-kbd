@@ -67,3 +67,12 @@ dist/
 # --- OS / editor cruft ---
 .DS_Store
 Thumbs.db
+
+# --- IDE ---
+.idea/
+.vscode/
+
+# --- Runtime state, not source ---
+# The GUI installs gui/default-profiles.json to /var/lib/fusion-kbd/profiles.json
+# and edits it in place. A local copy here is your own state, not a repo asset.
+/profiles.json

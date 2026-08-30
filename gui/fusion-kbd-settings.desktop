@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Fusion Keyboard RGB
+Comment=Control the Gigabyte Fusion keyboard backlight
+Exec=/usr/local/bin/fusion-kbd-settings
+Icon=fusion-kbd
+Terminal=false
+Type=Application
+Categories=Settings;HardwareSettings;GTK;
+Keywords=keyboard;rgb;backlight;led;fusion;aero;aorus;

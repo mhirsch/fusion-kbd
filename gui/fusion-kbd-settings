@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""
+Fusion Keyboard RGB - libadwaita settings app.
+
+Full editor for the Gigabyte Fusion (1044:7a3f) keyboard backlight.
+Create, edit and apply named profiles. Profiles are shared with the
+GNOME Quick Settings extension via /var/lib/fusion-kbd/profiles.json.
+
+Applies changes by calling the privileged helper through pkexec.
+"""
+import gi, json, os, subprocess
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Gtk, Adw, Gdk, GLib, Gio
+
+PROFILES   = "/var/lib/fusion-kbd/profiles.json"
+HELPER     = "/usr/local/bin/fusion-kbd-helper"
+APP_ID     = "com.fusionkbd.Settings"
+
+PRESET_MODES = {
+    "Static": 1, "Breathing": 2, "Fade (keypress)": 4, "Marquee": 5,
+    "Ripple (keypress)": 6, "Flash (keypress)": 7, "Neon": 8,
+    "Rainbow": 9, "Raindrop": 10, "Circle": 11, "Hedge": 12, "Rotate": 13,
+}
+NAMED_COLORS = {
+    "All / Rainbow": 0, "Red": 1, "Green": 2, "Yellow": 3,
+    "Blue": 4, "Purple": 5, "Aqua": 6, "White": 7,
+}
+PROFILE_TYPES = ["preset", "solid", "alternate", "gradient", "off"]
+
+
+def load_profiles():
+    if os.path.exists(PROFILES):
+        try:
+            with open(PROFILES) as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {"active": None, "profiles": {}}
+
+
+def save_profiles_via_helper(data):
+    """Write profiles.json through the helper (it owns the root-only path)."""
+    # The helper persists 'active' on apply; for full writes we use a
+    # pkexec tee. Simpler: write to a temp file the helper imports.
+    tmp = GLib.build_filenamev([GLib.get_tmp_dir(), "fusionkbd_profiles.json"])
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    return subprocess.call(["pkexec", HELPER, "import-profiles", tmp])
+
+
+def hex_to_rgba(h):
+    rgba = Gdk.RGBA()
+    rgba.parse(h)
+    return rgba
+
+
+def rgba_to_hex(rgba):
+    return "#{:02X}{:02X}{:02X}".format(
+        int(rgba.red * 255), int(rgba.green * 255), int(rgba.blue * 255)
+    )
+
+
+class ProfileEditor(Adw.Window):
+    def __init__(self, parent, name, profile, on_save):
+        super().__init__(title="Edit Profile", transient_for=parent, modal=True)
+        self.set_default_size(420, 520)
+        self.on_save = on_save
+        self.orig_name = name
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        toolbar.add_top_bar(header)
+        self.set_content(toolbar)
+
+        page = Adw.PreferencesPage()
+        toolbar.set_content(page)
+        group = Adw.PreferencesGroup()
+        page.add(group)
+
+        # Name
+        self.name_row = Adw.EntryRow(title="Profile name")
+        self.name_row.set_text(name)
+        group.add(self.name_row)
+
+        # Type
+        self.type_row = Adw.ComboRow(title="Type")
+        self.type_model = Gtk.StringList.new(PROFILE_TYPES)
+        self.type_row.set_model(self.type_model)
+        ptype = profile.get("type", "preset")
+        self.type_row.set_selected(PROFILE_TYPES.index(ptype) if ptype in PROFILE_TYPES else 0)
+        self.type_row.connect("notify::selected", self._on_type_changed)
+        group.add(self.type_row)
+
+        # Preset mode
+        self.mode_row = Adw.ComboRow(title="Mode")
+        self.mode_model = Gtk.StringList.new(list(PRESET_MODES.keys()))
+        self.mode_row.set_model(self.mode_model)
+        cur_mode = profile.get("mode", 1)
+        mode_names = list(PRESET_MODES.values())
+        self.mode_row.set_selected(mode_names.index(cur_mode) if cur_mode in mode_names else 0)
+        group.add(self.mode_row)
+
+        # Named color (for preset)
+        self.color_row = Adw.ComboRow(title="Color")
+        self.color_model = Gtk.StringList.new(list(NAMED_COLORS.keys()))
+        self.color_row.set_model(self.color_model)
+        cur_col = profile.get("color", 7)
+        col_vals = list(NAMED_COLORS.values())
+        self.color_row.set_selected(col_vals.index(cur_col) if cur_col in col_vals else 7)
+        group.add(self.color_row)
+
+        # Hex color 1
+        self.color1_row = Adw.ActionRow(title="Color 1")
+        self.color1_btn = Gtk.ColorButton()
+        self.color1_btn.set_rgba(hex_to_rgba(profile.get("color1", "#FF6600")))
+        self.color1_btn.set_valign(Gtk.Align.CENTER)
+        self.color1_row.add_suffix(self.color1_btn)
+        group.add(self.color1_row)
+
+        # Hex color 2
+        self.color2_row = Adw.ActionRow(title="Color 2")
+        self.color2_btn = Gtk.ColorButton()
+        self.color2_btn.set_rgba(hex_to_rgba(profile.get("color2", "#0000FF")))
+        self.color2_btn.set_valign(Gtk.Align.CENTER)
+        self.color2_row.add_suffix(self.color2_btn)
+        group.add(self.color2_row)
+
+        # Brightness
+        self.bright_row = Adw.ActionRow(title="Brightness")
+        self.bright_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 50, 1)
+        self.bright_scale.set_value(profile.get("brightness", 50))
+        self.bright_scale.set_hexpand(True)
+        self.bright_scale.set_draw_value(True)
+        self.bright_scale.set_size_request(180, -1)
+        self.bright_scale.set_valign(Gtk.Align.CENTER)
+        self.bright_row.add_suffix(self.bright_scale)
+        group.add(self.bright_row)
+
+        # Speed
+        self.speed_row = Adw.ActionRow(title="Speed")
+        self.speed_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
+        self.speed_scale.set_value(profile.get("speed", 5))
+        self.speed_scale.set_hexpand(True)
+        self.speed_scale.set_draw_value(True)
+        self.speed_scale.set_size_request(180, -1)
+        self.speed_scale.set_valign(Gtk.Align.CENTER)
+        self.speed_row.add_suffix(self.speed_scale)
+        group.add(self.speed_row)
+
+        # Save / Cancel
+        btn_group = Adw.PreferencesGroup()
+        page.add(btn_group)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, halign=Gtk.Align.CENTER)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: self.close())
+        save = Gtk.Button(label="Save")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save_clicked)
+        box.append(cancel)
+        box.append(save)
+        btn_group.add(box)
+
+        self._update_visibility(ptype)
+
+    def _on_type_changed(self, *_):
+        self._update_visibility(PROFILE_TYPES[self.type_row.get_selected()])
+
+    def _update_visibility(self, ptype):
+        is_preset = ptype == "preset"
+        is_hex2 = ptype in ("alternate", "gradient")
+        is_hex1 = ptype in ("solid", "alternate", "gradient")
+        self.mode_row.set_visible(is_preset)
+        self.color_row.set_visible(is_preset)
+        self.speed_row.set_visible(is_preset)
+        self.color1_row.set_visible(is_hex1)
+        self.color2_row.set_visible(is_hex2)
+        self.bright_row.set_visible(ptype != "off")
+
+    def _on_save_clicked(self, *_):
+        ptype = PROFILE_TYPES[self.type_row.get_selected()]
+        name = self.name_row.get_text().strip()
+        if not name:
+            return
+        p = {"type": ptype, "brightness": int(self.bright_scale.get_value())}
+        if ptype == "preset":
+            p["mode"] = list(PRESET_MODES.values())[self.mode_row.get_selected()]
+            p["color"] = list(NAMED_COLORS.values())[self.color_row.get_selected()]
+            p["speed"] = int(self.speed_scale.get_value())
+        elif ptype == "solid":
+            p["color1"] = rgba_to_hex(self.color1_btn.get_rgba())
+        elif ptype in ("alternate", "gradient"):
+            p["color1"] = rgba_to_hex(self.color1_btn.get_rgba())
+            p["color2"] = rgba_to_hex(self.color2_btn.get_rgba())
+        self.on_save(self.orig_name, name, p)
+        self.close()
+
+
+class MainWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Fusion Keyboard RGB")
+        self.set_default_size(480, 600)
+        self.data = load_profiles()
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        new_btn = Gtk.Button(icon_name="list-add-symbolic")
+        new_btn.set_tooltip_text("New profile")
+        new_btn.connect("clicked", self._on_new)
+        header.pack_start(new_btn)
+        toolbar.add_top_bar(header)
+        self.set_content(toolbar)
+
+        self.page = Adw.PreferencesPage()
+        toolbar.set_content(self.page)
+        self._rebuild()
+
+    def _rebuild(self):
+        # clear existing groups
+        child = self.page.get_first_child()
+        # PreferencesPage doesn't expose easy clearing; rebuild list group only
+        if hasattr(self, "list_group") and self.list_group is not None:
+            self.page.remove(self.list_group)
+        self.list_group = Adw.PreferencesGroup(title="Profiles")
+        self.page.add(self.list_group)
+
+        profs = self.data.get("profiles", {})
+        active = self.data.get("active")
+
+        if not profs:
+            empty = Adw.ActionRow(title="No profiles yet",
+                                  subtitle="Click + to create one")
+            self.list_group.add(empty)
+
+        for name, p in profs.items():
+            row = Adw.ActionRow(title=name, subtitle=self._describe(p))
+            if name == active:
+                check = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
+                row.add_prefix(check)
+
+            apply_btn = Gtk.Button(icon_name="media-playback-start-symbolic")
+            apply_btn.set_tooltip_text("Apply to keyboard")
+            apply_btn.set_valign(Gtk.Align.CENTER)
+            apply_btn.add_css_class("flat")
+            apply_btn.connect("clicked", lambda b, n=name: self._apply(n))
+
+            edit_btn = Gtk.Button(icon_name="document-edit-symbolic")
+            edit_btn.set_tooltip_text("Edit")
+            edit_btn.set_valign(Gtk.Align.CENTER)
+            edit_btn.add_css_class("flat")
+            edit_btn.connect("clicked", lambda b, n=name: self._edit(n))
+
+            del_btn = Gtk.Button(icon_name="user-trash-symbolic")
+            del_btn.set_tooltip_text("Delete")
+            del_btn.set_valign(Gtk.Align.CENTER)
+            del_btn.add_css_class("flat")
+            del_btn.connect("clicked", lambda b, n=name: self._delete(n))
+
+            row.add_suffix(apply_btn)
+            row.add_suffix(edit_btn)
+            row.add_suffix(del_btn)
+            self.list_group.add(row)
+
+    def _describe(self, p):
+        t = p.get("type", "preset")
+        if t == "preset":
+            mode = next((k for k, v in PRESET_MODES.items() if v == p.get("mode")), "?")
+            return f"Preset · {mode}"
+        if t == "solid":
+            return f"Solid · {p.get('color1','')}"
+        if t == "alternate":
+            return f"Alternate · {p.get('color1','')} / {p.get('color2','')}"
+        if t == "gradient":
+            return f"Gradient · {p.get('color1','')} → {p.get('color2','')}"
+        if t == "off":
+            return "Off"
+        return t
+
+    def _on_new(self, *_):
+        editor = ProfileEditor(self, "New Profile",
+                               {"type": "preset", "mode": 1, "color": 7,
+                                "brightness": 50, "speed": 5},
+                               self._save_profile)
+        editor.present()
+
+    def _edit(self, name):
+        p = self.data["profiles"][name]
+        editor = ProfileEditor(self, name, p, self._save_profile)
+        editor.present()
+
+    def _save_profile(self, orig_name, new_name, profile):
+        profs = self.data.setdefault("profiles", {})
+        if orig_name in profs and orig_name != new_name:
+            del profs[orig_name]
+        profs[new_name] = profile
+        save_profiles_via_helper(self.data)
+        self.data = load_profiles()
+        self._rebuild()
+
+    def _delete(self, name):
+        dialog = Adw.MessageDialog(transient_for=self, modal=True,
+            heading="Delete profile?",
+            body=f"\u201c{name}\u201d will be permanently removed.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("delete", "Delete")
+        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
+        def on_resp(d, resp):
+            if resp == "delete":
+                self.data["profiles"].pop(name, None)
+                if self.data.get("active") == name:
+                    self.data["active"] = None
+                save_profiles_via_helper(self.data)
+                self.data = load_profiles()
+                self._rebuild()
+        dialog.connect("response", on_resp)
+        dialog.present()
+
+    def _apply(self, name):
+        rc = subprocess.call(["pkexec", HELPER, "apply-profile", name])
+        if rc == 0:
+            self.data = load_profiles()
+            self._rebuild()
+        else:
+            toast = Adw.Toast.new("Failed to apply profile")
+            # MainWindow has no ToastOverlay wired; print fallback
+            print("apply-profile failed", rc)
+
+
+class FusionApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID,
+                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        win = MainWindow(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    app = FusionApp()
+    app.run(None)

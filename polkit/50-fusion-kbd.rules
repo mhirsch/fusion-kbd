@@ -1,0 +1,13 @@
+// Allow members of the 'sudo' group to run the fusion-kbd helper
+// via pkexec without a password prompt.
+//
+// This is scoped to a single wrapper binary (/usr/local/bin/fusion-kbd-helper)
+// so it cannot be used to run arbitrary commands as root.
+
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/usr/local/bin/fusion-kbd-helper" &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""
+fusion-kbd-helper - privileged dispatcher for the Fusion keyboard tools.
+
+Run as root (via pkexec). Validates all input before touching the hardware,
+so the polkit rule can safely grant passwordless access to THIS binary only.
+
+Commands:
+  fusion-kbd-helper preset  <mode> <color> <brightness> <speed>
+  fusion-kbd-helper solid     <#RRGGBB>
+  fusion-kbd-helper alternate <#RRGGBB> <#RRGGBB>
+  fusion-kbd-helper gradient  <#RRGGBB> <#RRGGBB>
+  fusion-kbd-helper off
+  fusion-kbd-helper apply-profile <name>   (reads profiles.json)
+  fusion-kbd-helper apply-active           (applies the saved active profile)
+"""
+import sys, os, json, subprocess, tempfile
+
+SETMODE   = "/usr/local/bin/fusion-setmode"
+SETCUSTOM = "/usr/local/bin/fusion-setcustom"
+MKPAYLOAD = "/usr/local/bin/kb-mkpayload"
+PROFILES  = "/var/lib/fusion-kbd/profiles.json"
+
+VALID_MODES = set(range(0, 14))  # 0..13
+
+def die(msg, code=1):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+def valid_hex(s):
+    s = s.lstrip('#')
+    if len(s) != 6:
+        return False
+    try:
+        int(s, 16); return True
+    except ValueError:
+        return False
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+def run_preset(mode, color, brightness, speed):
+    try:
+        mode = int(mode); color = int(color)
+        brightness = clamp(int(brightness), 0, 50)
+        speed = clamp(int(speed), 1, 10)
+    except ValueError:
+        die("preset args must be integers")
+    if mode not in VALID_MODES:
+        die(f"mode out of range: {mode}")
+    if not (0 <= color <= 7):
+        die(f"color index out of range: {color}")
+    return subprocess.call([SETMODE, str(mode), str(color), str(brightness), str(speed)])
+
+def make_and_send(kind, colors):
+    for c in colors:
+        if not valid_hex(c):
+            die(f"invalid hex color: {c}")
+    fd, path = tempfile.mkstemp(prefix="fusionkbd_", suffix=".bin")
+    os.close(fd)
+    try:
+        rc = subprocess.call([MKPAYLOAD, kind] + colors + ["out", path])
+        if rc != 0:
+            die("payload generation failed", rc)
+        return subprocess.call([SETCUSTOM, path])
+    finally:
+        try: os.unlink(path)
+        except OSError: pass
+
+def apply_profile_dict(p):
+    t = p.get("type", "preset")
+    if t == "preset":
+        return run_preset(p.get("mode", 1), p.get("color", 7),
+                          p.get("brightness", 50), p.get("speed", 5))
+    elif t == "solid":
+        return make_and_send("solid", [p["color1"]])
+    elif t == "alternate":
+        return make_and_send("alternate", [p["color1"], p["color2"]])
+    elif t == "gradient":
+        return make_and_send("gradient", [p["color1"], p["color2"]])
+    elif t == "off":
+        return run_preset(1, 0, 0, 5)  # static, no color, zero brightness
+    else:
+        die(f"unknown profile type: {t}")
+
+def load_profiles():
+    if not os.path.exists(PROFILES):
+        die(f"no profiles file at {PROFILES}")
+    with open(PROFILES) as f:
+        return json.load(f)
+
+def main():
+    if len(sys.argv) < 2:
+        die(__doc__)
+    cmd = sys.argv[1]
+    a = sys.argv[2:]
+
+    if cmd == "preset":
+        if len(a) != 4: die("usage: preset <mode> <color> <brightness> <speed>")
+        sys.exit(run_preset(*a))
+    elif cmd == "solid":
+        if len(a) != 1: die("usage: solid <#RRGGBB>")
+        sys.exit(make_and_send("solid", a))
+    elif cmd == "alternate":
+        if len(a) != 2: die("usage: alternate <#RRGGBB> <#RRGGBB>")
+        sys.exit(make_and_send("alternate", a))
+    elif cmd == "gradient":
+        if len(a) != 2: die("usage: gradient <#RRGGBB> <#RRGGBB>")
+        sys.exit(make_and_send("gradient", a))
+    elif cmd == "off":
+        sys.exit(run_preset(1, 0, 0, 5))
+    elif cmd == "apply-profile":
+        if len(a) != 1: die("usage: apply-profile <name>")
+        data = load_profiles()
+        profs = data.get("profiles", {})
+        if a[0] not in profs:
+            die(f"no such profile: {a[0]}")
+        # mark active and persist
+        data["active"] = a[0]
+        with open(PROFILES, "w") as f:
+            json.dump(data, f, indent=2)
+        sys.exit(apply_profile_dict(profs[a[0]]))
+    elif cmd == "apply-active":
+        data = load_profiles()
+        active = data.get("active")
+        profs = data.get("profiles", {})
+        if not active or active not in profs:
+            die("no valid active profile")
+        sys.exit(apply_profile_dict(profs[active]))
+    elif cmd == "import-profiles":
+        # Validate and write a user-supplied profiles.json to the root path.
+        if len(a) != 1: die("usage: import-profiles <file>")
+        src = a[0]
+        if not os.path.exists(src):
+            die(f"file not found: {src}")
+        with open(src) as f:
+            try:
+                data = json.load(f)
+            except json.JSONDecodeError as e:
+                die(f"invalid JSON: {e}")
+        if not isinstance(data, dict) or "profiles" not in data:
+            die("invalid profiles structure")
+        # sanity-check each profile so we don't store junk
+        for name, p in data.get("profiles", {}).items():
+            t = p.get("type", "preset")
+            if t not in ("preset", "solid", "alternate", "gradient", "off"):
+                die(f"profile '{name}': bad type {t}")
+            for key in ("color1", "color2"):
+                if key in p and not valid_hex(p[key]):
+                    die(f"profile '{name}': bad hex {p[key]}")
+        os.makedirs(os.path.dirname(PROFILES), exist_ok=True)
+        with open(PROFILES, "w") as f:
+            json.dump(data, f, indent=2)
+        os.chmod(PROFILES, 0o644)
+        sys.exit(0)
+    else:
+        die(f"unknown command: {cmd}")
+
+if __name__ == "__main__":
+    main()

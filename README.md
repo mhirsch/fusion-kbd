@@ -35,9 +35,12 @@ extended with a user-friendly command, persistent state and boot restore.
 src/            Linux: C sources (fusion-setmode, fusion-setcustom)
 scripts/        Linux: the kb command and payload builder
 systemd/        Linux: boot-restore service
-files/          Linux: udev rule, GNOME extension, GUI settings, profiles
-install.sh      Linux installer
-uninstall.sh    Linux uninstaller
+gui/            Linux: GTK4 settings app, privileged helper, launcher, seed profiles
+extension/      Linux: GNOME Shell Quick Settings extension
+polkit/         Linux: polkit rule scoping passwordless root to the helper
+install.sh      Linux installer (CLI)
+install-gui.sh  Linux installer (GUI + extension), run after install.sh
+uninstall.sh    Linux uninstaller (removes both)
 
 windows/        Windows: fusionkbd.py CLI, hotkey daemon, Task Scheduler installer
 windows/tools/  Windows: HID probes and superseded scripts, kept for reference
@@ -65,9 +68,27 @@ toolchain for the platform you are building.
 ```bash
 git clone https://github.com/magoomby/fusion-kbd.git
 cd fusion-kbd
-chmod +x install.sh
 sudo ./install.sh
 ```
+
+That gives you the `kb` command and the boot-restore service. For the
+graphical side — a GTK4 settings app and a GNOME Quick Settings tile — run
+the second installer afterwards:
+
+```bash
+sudo ./install-gui.sh
+```
+
+It installs the app, a privileged helper, a polkit rule scoped to that one
+helper (so profile switching doesn't prompt for a password), and the Shell
+extension. Enable the tile after logging out and back in:
+
+```bash
+gnome-extensions enable fusion-kbd@fusionkbd.local
+```
+
+Requires GNOME 45–47 for the extension; the settings app itself works on any
+desktop with GTK4 and libadwaita.
 
 ## Usage
 
@@ -113,9 +134,11 @@ automatically reapplied at boot via the `fusion-kbd` systemd service.
 ## Uninstall
 
 ```bash
-chmod +x uninstall.sh
 sudo ./uninstall.sh
 ```
+
+Removes the CLI, the service, the state directory, and the GUI/extension if
+`install-gui.sh` was run.
 
 ---
 
