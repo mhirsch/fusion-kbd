@@ -1,18 +1,55 @@
 # fusion-kbd
 
-RGB keyboard backlight controller for Gigabyte AERO / AORUS laptops on Linux,
+RGB keyboard backlight controller for Gigabyte AERO / AORUS laptops,
 targeting the `1044:7a3f` Chu Yuen Enterprise / Gigabyte Fusion controller.
 
+**Linux and Windows implementations live in this one repo.** They speak the
+same protocol but are separate programs: the Linux side is C + libusb with a
+`kb` shell command and systemd restore; the Windows side is Python on the
+native HID stack — no Zadig, no WinUSB, no driver replacement.
+
+| | Linux | Windows |
+|---|---|---|
+| Implementation | C (libusb) + shell | Python (hidapi) |
+| Entry point | `kb` | `fusionkbd.exe` / `fusionkbd.py` |
+| Install | `sudo ./install.sh` | download the exe, or `pip install hidapi` |
+| Persistence | systemd service, `/var/lib/fusion-kbd/state` | `--save` to `%APPDATA%\fusion-kbd\config.json` |
+| Extras | GNOME Shell extension, GUI settings | hotkey daemon with on-screen display |
+| Full docs | this file, below | [`windows/README.md`](windows/README.md) |
+
 Reverse-engineered from [martin31821/fusion-kbd-controller](https://github.com/martin31821/fusion-kbd-controller),
-extended with a user-friendly shell command, persistent state, and systemd restore on boot.
+extended with a user-friendly command, persistent state and boot restore.
 
 ## Tested on
 
 - Gigabyte AERO 15 Studio XB — Ubuntu 24.04
+- Gigabyte AERO 15 OLED XB — Windows 11 x64
 
 ## Known compatible device IDs
 
 - `1044:7a3f` — Gigabyte AERO 15 SA, AERO 15 Studio XB, AERO 17 XD
+
+## Repository layout
+
+```
+src/          Linux: C sources (fusion-setmode, fusion-setcustom)
+scripts/      Linux: the kb command and payload builder
+systemd/      Linux: boot-restore service
+files/        Linux: udev rule, GNOME extension, GUI settings, profiles
+install.sh    Linux installer
+uninstall.sh  Linux uninstaller
+
+windows/      Windows: fusionkbd.py CLI, hotkey daemon, Task Scheduler installer
+windows/tools/  Windows: HID probes and superseded scripts, kept for reference
+fusionkbd.spec  PyInstaller spec for building windows/fusionkbd.py into an exe
+```
+
+Nothing is shared between the two trees at build time, so you only need the
+toolchain for the platform you are building.
+
+---
+
+# Linux
 
 ## Requirements
 
@@ -52,10 +89,10 @@ kb alternate '#RGB1' '#RGB2' # alternate two colors: '#4400BB' '#AA55BB'
 kb gradient RRGGBB '#RGB'    # gradient across keys: 2299FF '#DD9944'
 kb custom-file <file.bin>    # raw 512-byte payload
 kb --last                    # reapply last saved setting
-kb --last                    # reapply last saved setting
 kb --help                    # full usage
 ```
-* NOTE: If you want to use a hash character you need to wrap the value in quotes
+
+> **NOTE:** If you want to use a hash character you need to wrap the value in quotes.
 
 ## Brightness and speed
 
@@ -71,10 +108,6 @@ kb breathing blue 40 8       # brightness 40, speed 8
 Your last `kb` command is saved to `/var/lib/fusion-kbd/state` and
 automatically reapplied at boot via the `fusion-kbd` systemd service.
 
-## Modes not supported
-
-- `wave` (mode 3) — produces no output on the `7a3f` controller
-
 ## Uninstall
 
 ```bash
@@ -82,7 +115,59 @@ chmod +x uninstall.sh
 sudo ./uninstall.sh
 ```
 
+---
+
+# Windows
+
+Full documentation is in **[`windows/README.md`](windows/README.md)**. In short:
+
+```powershell
+# Option 1 - standalone exe, no Python needed (see the Releases page)
+fusionkbd.exe neon
+
+# Option 2 - run the script
+pip install hidapi
+python windows\fusionkbd.py neon
+```
+
+`--save` stores a command as the default; running with no arguments replays it,
+which is what makes a logon task enough for persistence on Windows.
+
+There is also an optional hotkey daemon (`windows/fusionkbd_daemon.py`) that
+puts keyboard backlight, screen brightness and style cycling on `ctrl+alt`
+shortcuts with an on-screen display, installable as a logon task via
+`windows/install-hotkeys-task.ps1`.
+
+## Building the Windows exe
+
+From the repository root, on Windows:
+
+```powershell
+pip install hidapi pyinstaller
+pyinstaller fusionkbd.spec
+```
+
+The exe lands in `dist\fusionkbd.exe`. `build/` and `dist/` are gitignored.
+
+---
+
+## Modes not supported
+
+- `wave` (mode 3) — produces no output on the `7a3f` controller, on either
+  platform. Both implementations reject it with a clear message.
+
+## Contributing
+
+Protocol changes should land on both sides where they apply — the byte layout
+is documented in `windows/README.md` ("How it works") and mirrored in
+`src/setmode.c` / `src/setcustom.c`. If you get it working on another model,
+a PR adding the device ID to the compatibility list above is welcome.
+
 ## Credits
 
 - Protocol reverse-engineering: [martin31821/fusion-kbd-controller](https://github.com/martin31821/fusion-kbd-controller)
 - Interface identification and `7a3f` adaptation: discovered via HID descriptor analysis
+
+## License
+
+See [LICENSE](LICENSE).

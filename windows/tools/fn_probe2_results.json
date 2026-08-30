@@ -1,0 +1,234 @@
+[
+  {
+    "t": 7.143,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 7.252,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 8.665,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 8.779,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 10.675,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 10.755,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 11.34,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 11.426,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 11.963,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 12.066,
+    "source": "ll-hook",
+    "vk": "0x26",
+    "name": "UP",
+    "scan": "0x48",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 16.059,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 16.151,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 16.483,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 16.569,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 17.003,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 17.111,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 18.556,
+    "source": "hid-change",
+    "raw": "0188000805000701",
+    "brightness": "0x32->0x00"
+  },
+  {
+    "t": 19.367,
+    "source": "hid-change",
+    "raw": "0188000805190701",
+    "brightness": "0x00->0x19"
+  },
+  {
+    "t": 21.951,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x01",
+    "ext": true,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 22.026,
+    "source": "ll-hook",
+    "vk": "0x28",
+    "name": "DOWN",
+    "scan": "0x50",
+    "flags": "0x81",
+    "ext": true,
+    "injected": false,
+    "dir": "up"
+  },
+  {
+    "t": 23.3,
+    "source": "ll-hook",
+    "vk": "0xA2",
+    "name": "",
+    "scan": "0x1D",
+    "flags": "0x00",
+    "ext": false,
+    "injected": false,
+    "dir": "down"
+  },
+  {
+    "t": 23.596,
+    "source": "ll-hook",
+    "vk": "0x43",
+    "name": "",
+    "scan": "0x2E",
+    "flags": "0x00",
+    "ext": false,
+    "injected": false,
+    "dir": "down"
+  }
+]
