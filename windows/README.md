@@ -23,8 +23,10 @@ this is a lightweight alternative.
 | `fusionkbd_hotkeys.py` | Console-only subset of the daemon (no OSD, no style keys). |
 | `fusionkbd_watch.py` | Reacts to the EC's own Fn+Left / Fn+Right style changes. |
 | `install-hotkeys-task.ps1` | Registers the daemon as a logon task. |
-| `fusion-kbd.ico` | Icon used when building the exe. |
 | `tools/` | HID probes and superseded scripts, kept for reference. |
+
+The build files — `fusionkbd.spec` and `fusion-kbd.ico` — live at the
+repository root.
 
 ---
 
@@ -191,7 +193,7 @@ The exe lands in `dist\fusionkbd.exe`. `build/` and `dist/` are gitignored.
 Equivalent one-liner without the spec file:
 
 ```powershell
-pyinstaller --onefile --name fusionkbd --icon windows/fusion-kbd.ico windows/fusionkbd.py
+pyinstaller --onefile --name fusionkbd --icon fusion-kbd.ico windows/fusionkbd.py
 ```
 
 If it fails at runtime with a hidapi import error, rebuild with

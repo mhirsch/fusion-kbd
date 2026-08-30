@@ -32,16 +32,18 @@ extended with a user-friendly command, persistent state and boot restore.
 ## Repository layout
 
 ```
-src/          Linux: C sources (fusion-setmode, fusion-setcustom)
-scripts/      Linux: the kb command and payload builder
-systemd/      Linux: boot-restore service
-files/        Linux: udev rule, GNOME extension, GUI settings, profiles
-install.sh    Linux installer
-uninstall.sh  Linux uninstaller
+src/            Linux: C sources (fusion-setmode, fusion-setcustom)
+scripts/        Linux: the kb command and payload builder
+systemd/        Linux: boot-restore service
+files/          Linux: udev rule, GNOME extension, GUI settings, profiles
+install.sh      Linux installer
+uninstall.sh    Linux uninstaller
 
-windows/      Windows: fusionkbd.py CLI, hotkey daemon, Task Scheduler installer
+windows/        Windows: fusionkbd.py CLI, hotkey daemon, Task Scheduler installer
 windows/tools/  Windows: HID probes and superseded scripts, kept for reference
 fusionkbd.spec  PyInstaller spec for building windows/fusionkbd.py into an exe
+fusion-kbd.ico  Icon embedded in the exe
+fusion-kbd.svg  Source artwork for the icon
 ```
 
 Nothing is shared between the two trees at build time, so you only need the
