@@ -24,7 +24,8 @@ PRESET_MODES = {
 }
 NAMED_COLORS = {
     "All / Rainbow": 0, "Red": 1, "Green": 2, "Yellow": 3,
-    "Blue": 4, "Purple": 5, "Aqua": 6, "White": 7,
+    "Blue": 4, "Orange": 5, "Purple": 6, "Teal / Aqua": 7,
+    "Random": 8,
 }
 PROFILE_TYPES = ["preset", "solid", "alternate", "gradient", "off"]
 

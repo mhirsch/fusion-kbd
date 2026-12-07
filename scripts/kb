@@ -18,9 +18,18 @@ declare -A M=(
   [ripple]=6 [flash]=7 [neon]=8 [rainbow]=9
   [raindrop]=10 [circle]=11 [hedge]=12 [rotate]=13
 )
+# Corrected hardware color mapping for Gigabyte 1044:7A3F:
+# 1=Red, 2=Green, 3=Yellow, 4=Blue, 5=Orange, 6=Purple, 7=Teal/Aqua, 8=Random
 declare -A C=(
-  [red]=1 [green]=2 [yellow]=3 [blue]=4
-  [purple]=5 [aqua]=6 [white]=7
+  [all]=0 [rainbow]=0
+  [red]=1
+  [green]=2
+  [yellow]=3
+  [blue]=4
+  [orange]=5
+  [purple]=6
+  [teal]=7 [aqua]=7 [cyan]=7
+  [random]=8
 )
 STATE=/var/lib/fusion-kbd/state
 BIN=/usr/local/bin/fusion-setmode
@@ -44,7 +53,7 @@ Usage:
 
 Preset modes:     static breathing fade marquee ripple flash
                   neon rainbow raindrop circle hedge rotate
-Named colours:    red green yellow blue purple aqua white
+Named colours:    red green yellow blue orange purple teal aqua random white
 Hex colours:      use #RRGGBB or RRGGBB format (e.g. #FF6600 or FF6600)
 Brightness:       0-50  (default 50)
 Speed:            1-10  (default 5)
@@ -166,7 +175,7 @@ else
       echo "For hex colours use: kb solid #RRGGBB" >&2
       exit 1
     fi
-    color=7  # default white
+    color=7  # default teal/white
   fi
 fi
 bright=${2:-50}
