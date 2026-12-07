@@ -14,6 +14,12 @@ Commands:
   fusion-kbd-helper off
   fusion-kbd-helper apply-profile <name>   (reads profiles.json)
   fusion-kbd-helper apply-active           (applies the saved active profile)
+  fusion-kbd-helper win-status
+  fusion-kbd-helper win-unlock
+  fusion-kbd-helper win-lock
+  fusion-kbd-helper save-keymap <path>
+  fusion-kbd-helper load-keymap <path>
+  fusion-kbd-helper remap-key <slot> <hid_hex>
 """
 import sys, os, json, subprocess, tempfile, math
 
@@ -210,6 +216,55 @@ def make_custom_and_send(keys_dict, base_hex="#000000"):
         try: os.unlink(path)
         except OSError: pass
 
+
+def read_key_matrix():
+    import usb.core
+    dev = usb.core.find(idVendor=0x1044, idProduct=0x7A3F)
+    if not dev:
+        die("Keyboard 1044:7a3f not found")
+    detached = False
+    if dev.is_kernel_driver_active(3):
+        dev.detach_kernel_driver(3)
+        detached = True
+    try:
+        cmd = [0x8D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        cmd.append((0xFF - (sum(cmd) & 0xFF)) & 0xFF)
+        dev.ctrl_transfer(0x21, 0x09, 0x300, 3, cmd)
+        dev.ctrl_transfer(0xA1, 0x01, 0x300, 3, 8)
+        chunks = []
+        for _ in range(8):
+            chunks.append(bytes(dev.read(0x85, 64, timeout=1000)))
+        return bytearray(b"".join(chunks))
+    finally:
+        if detached:
+            try: dev.attach_kernel_driver(3)
+            except Exception: pass
+
+def write_key_matrix(matrix):
+    if len(matrix) != 512:
+        die("Matrix must be exactly 512 bytes")
+    import usb.core, time
+    dev = usb.core.find(idVendor=0x1044, idProduct=0x7A3F)
+    if not dev:
+        die("Keyboard 1044:7a3f not found")
+    detached = False
+    if dev.is_kernel_driver_active(3):
+        dev.detach_kernel_driver(3)
+        detached = True
+    try:
+        hdr = [0x0D, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00]
+        hdr.append((0xFF - (sum(hdr) & 0xFF)) & 0xFF)
+        dev.ctrl_transfer(0x21, 0x09, 0x300, 3, hdr)
+        time.sleep(0.065)
+        for i in range(8):
+            dev.write(0x06, matrix[i*64:(i+1)*64], timeout=1000)
+            time.sleep(0.1)
+        return 0
+    finally:
+        if detached:
+            try: dev.attach_kernel_driver(3)
+            except Exception: pass
+
 def apply_profile_dict(p):
     t = p.get("type", "preset")
     if t == "preset":
@@ -268,6 +323,53 @@ def main():
         keys = json.loads(a[0])
         base = a[1] if len(a) > 1 else "#000000"
         sys.exit(make_custom_and_send(keys, base))
+    elif cmd == "win-status":
+        matrix = read_key_matrix()
+        val = matrix[74]
+        is_locked = (val == 0)
+        print(json.dumps({"winkey": "locked" if is_locked else "unlocked", "slot": 74, "value": val}))
+        sys.exit(1 if is_locked else 0)
+    elif cmd == "win-unlock":
+        matrix = read_key_matrix()
+        matrix[74] = 0xE3
+        write_key_matrix(matrix)
+        print("Windows key unlocked (0xE3).")
+        sys.exit(0)
+    elif cmd == "win-lock":
+        matrix = read_key_matrix()
+        matrix[74] = 0x00
+        write_key_matrix(matrix)
+        print("Windows key locked (0x00).")
+        sys.exit(0)
+    elif cmd == "save-keymap":
+        if len(a) != 1: die("usage: save-keymap <path>")
+        matrix = read_key_matrix()
+        with open(a[0], "wb") as f:
+            f.write(matrix)
+        print(f"Keymap saved to {a[0]}")
+        sys.exit(0)
+    elif cmd == "load-keymap":
+        if len(a) != 1: die("usage: load-keymap <path>")
+        if not os.path.exists(a[0]) or os.path.getsize(a[0]) != 512:
+            die("File must exist and be exactly 512 bytes")
+        with open(a[0], "rb") as f:
+            matrix = f.read()
+        write_key_matrix(bytearray(matrix))
+        print(f"Keymap loaded from {a[0]}")
+        sys.exit(0)
+    elif cmd == "remap-key":
+        if len(a) != 2: die("usage: remap-key <slot|key_name> <hid_hex>")
+        slot_name, hex_code = a[0], a[1]
+        slots = resolve_keys(slot_name)
+        if not slots:
+            die(f"Unknown key: {slot_name}")
+        hid_val = int(hex_code, 16) if hex_code.startswith("0x") else int(hex_code)
+        matrix = read_key_matrix()
+        for s in slots:
+            matrix[s] = hid_val
+        write_key_matrix(matrix)
+        print(f"Remapped {slot_name} to {hex(hid_val)}")
+        sys.exit(0)
     elif cmd == "off":
         sys.exit(run_preset(1, 0, 0, 5))
     elif cmd == "apply-profile":

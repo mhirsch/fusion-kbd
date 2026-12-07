@@ -211,6 +211,7 @@ class KeyboardPreview(Gtk.DrawingArea):
         self._hover_node = None
         self._drag_start_x = 0.0
         self._drag_start_y = 0.0
+        self.winkey_locked = False
 
         self.set_content_width(500)
         self.set_content_height(165)
@@ -254,6 +255,12 @@ class KeyboardPreview(Gtk.DrawingArea):
         self._current_time = frame_clock.get_frame_time() / 1_000_000.0
         self.queue_draw()
         return GLib.SOURCE_CONTINUE
+
+
+    def set_winkey_locked(self, locked):
+        if self.winkey_locked != locked:
+            self.winkey_locked = locked
+            self.queue_draw()
 
     def _get_node_positions(self, kw, kh, kx, ky):
         p = self.profile or {}
@@ -589,6 +596,11 @@ class KeyboardPreview(Gtk.DrawingArea):
                     cr.move_to(cur_x + 1.2, cur_y + h_px - 0.7)
                     cr.line_to(cur_x + w_px - 1.2, cur_y + h_px - 0.7)
                     cr.stroke()
+
+                    # If Windows key is locked, style it distinctly
+                    if key_id == "win" and self.winkey_locked:
+                        col = (1.0, 0.20, 0.20)
+                        lbl = "🔒"
 
                     # 5. Glowing letter/symbol on the black keycap
                     lum = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]
@@ -1025,6 +1037,42 @@ class MainWindow(Adw.ApplicationWindow):
             row.add_suffix(del_btn)
             self.list_group.add(row)
 
+        # Hardware Keymap & Controls Group
+        if hasattr(self, "hardware_group") and self.hardware_group is not None:
+            self.page.remove(self.hardware_group)
+        self.hardware_group = Adw.PreferencesGroup(title="Hardware and Keymap Controls")
+        self.page.add(self.hardware_group)
+
+        # Windows Key Lock Toggle Row
+        self.win_row = Adw.ActionRow(title="Windows Key Lock", subtitle="Disable or enable the Windows key in keyboard hardware")
+        self.win_switch = Gtk.Switch()
+        self.win_switch.set_valign(Gtk.Align.CENTER)
+        
+        # Check current hardware state
+        is_locked = False
+        try:
+            rc = subprocess.call([HELPER, "win-status"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            is_locked = (rc == 1)
+        except Exception:
+            pass
+        self.win_switch.set_active(is_locked)
+        self.preview.set_winkey_locked(is_locked)
+        self.win_switch.connect("notify::active", self._on_win_switch_toggled)
+        self.win_row.add_suffix(self.win_switch)
+        self.hardware_group.add(self.win_row)
+
+        # Backup / Restore Keymap Row
+        self.keymap_row = Adw.ActionRow(title="Hardware Keymap", subtitle="Backup or restore the 512-byte EEPROM key matrix")
+        backup_btn = Gtk.Button(label="Backup")
+        backup_btn.set_valign(Gtk.Align.CENTER)
+        backup_btn.connect("clicked", self._on_backup_keymap)
+        restore_btn = Gtk.Button(label="Restore")
+        restore_btn.set_valign(Gtk.Align.CENTER)
+        restore_btn.connect("clicked", self._on_restore_keymap)
+        self.keymap_row.add_suffix(backup_btn)
+        self.keymap_row.add_suffix(restore_btn)
+        self.hardware_group.add(self.keymap_row)
+
     def _describe(self, p):
         t = p.get("type", "preset")
         if t == "preset":
@@ -1084,6 +1132,46 @@ class MainWindow(Adw.ApplicationWindow):
                 self._rebuild()
         dialog.connect("response", on_resp)
         dialog.present()
+
+
+    def _on_win_switch_toggled(self, switch, *_):
+        is_locked = switch.get_active()
+        cmd = "win-lock" if is_locked else "win-unlock"
+        rc = subprocess.call([HELPER, cmd])
+        if rc == 0:
+            self.preview.set_winkey_locked(is_locked)
+        else:
+            toast = Adw.Toast.new("Failed to toggle Windows key in hardware")
+            print("win toggle failed", rc)
+
+    def _on_backup_keymap(self, *_):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Backup Hardware Keymap")
+        dialog.set_initial_name("keymap_backup.bin")
+        def on_save_finish(d, res):
+            try:
+                gfile = d.save_finish(res)
+                if gfile:
+                    path = gfile.get_path()
+                    subprocess.call([HELPER, "save-keymap", path])
+            except Exception as e:
+                print("Backup cancelled or failed:", e)
+        dialog.save(self, None, on_save_finish)
+
+    def _on_restore_keymap(self, *_):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Restore Hardware Keymap")
+        def on_open_finish(d, res):
+            try:
+                gfile = d.open_finish(res)
+                if gfile:
+                    path = gfile.get_path()
+                    subprocess.call([HELPER, "load-keymap", path])
+                    # Refresh win key status
+                    self._rebuild()
+            except Exception as e:
+                print("Restore cancelled or failed:", e)
+        dialog.open(self, None, on_open_finish)
 
     def _apply(self, name):
         rc = subprocess.call([HELPER, "apply-profile", name]) if os.access(HELPER, os.X_OK) else subprocess.call(["pkexec", HELPER, "apply-profile", name])

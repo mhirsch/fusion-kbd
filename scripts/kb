@@ -13,6 +13,12 @@
 #   kb key <key|group> #RRGGBB        set a single key or group (e.g. kb key wasd #FF0000)
 #   kb keys <k1>=#HEX <k2>=#HEX ...   set multiple keys (e.g. kb keys wasd=#F00 space=#0F0)
 #   kb list-keys                      list all supported key names and groups
+#   kb win-status                     check Windows key lock status
+#   kb win-unlock                     unlock / enable Windows key in hardware
+#   kb win-lock                       lock / disable Windows key in hardware
+#   kb save-keymap <file.bin>         backup 512-byte hardware keymap to file
+#   kb load-keymap <file.bin>         flash 512-byte hardware keymap from file
+#   kb remap-key <slot|key> <hid_hex> remap a key in hardware
 #   kb custom-file <file.bin>         raw 512-byte payload file
 #   kb --last                         reapply last saved setting
 #   kb --help                         this help
@@ -35,6 +41,8 @@ STATE="${FUSION_STATE:-/var/lib/fusion-kbd/state}"
 BIN="${FUSION_BIN:-/usr/local/bin/fusion-setmode}"
 CUSTBIN="${FUSION_CUSTBIN:-/usr/local/bin/fusion-setcustom}"
 MKPAYLOAD="${FUSION_MKPAYLOAD:-/usr/local/bin/kb-mkpayload}"
+HELPER="${FUSION_HELPER:-/usr/local/bin/fusion-kbd-helper}"
+if [ ! -x "$HELPER" ] && [ -x "$HOME/.local/bin/fusion-kbd-helper" ]; then HELPER="$HOME/.local/bin/fusion-kbd-helper"; fi
 TMPDIR=/tmp/fusion-kbd
 mkdir -p "$TMPDIR" 2>/dev/null || sudo mkdir -p "$TMPDIR" 2>/dev/null
 
@@ -55,6 +63,12 @@ Usage:
   kb key <key|group> #RRGGBB        set single key or group (e.g. kb key wasd #FF0000)
   kb keys <k1>=#HEX <k2>=#HEX ...   set multiple keys (e.g. kb keys wasd=#F00 space=#0F0)
   kb list-keys                      list all supported key names and groups
+#   kb win-status                     check Windows key lock status
+#   kb win-unlock                     unlock / enable Windows key in hardware
+#   kb win-lock                       lock / disable Windows key in hardware
+#   kb save-keymap <file.bin>         backup 512-byte hardware keymap to file
+#   kb load-keymap <file.bin>         flash 512-byte hardware keymap from file
+#   kb remap-key <slot|key> <hid_hex> remap a key in hardware
   kb custom-file <file.bin>         raw 512-byte payload file
   kb --last                         reapply last saved setting
   kb --help                         this help
@@ -109,6 +123,40 @@ case "$1" in
     else
       run_cmd $BIN $saved
     fi
+    exit $?
+    ;;
+
+  win-status)
+    run_cmd "$CUSTBIN" 2>/dev/null
+    run_cmd "$HELPER" win-status 2>/dev/null || "$HELPER" win-status
+    exit $?
+    ;;
+
+  win-unlock)
+    "$HELPER" win-unlock
+    exit $?
+    ;;
+
+  win-lock)
+    "$HELPER" win-lock
+    exit $?
+    ;;
+
+  save-keymap)
+    [ -n "$2" ] || { echo "Usage: kb save-keymap <file.bin>" >&2; exit 1; }
+    "$HELPER" save-keymap "$2"
+    exit $?
+    ;;
+
+  load-keymap)
+    [ -n "$2" ] || { echo "Usage: kb load-keymap <file.bin>" >&2; exit 1; }
+    "$HELPER" load-keymap "$2"
+    exit $?
+    ;;
+
+  remap-key)
+    [ -n "$2" ] && [ -n "$3" ] || { echo "Usage: kb remap-key <slot|key_name> <hid_hex>" >&2; exit 1; }
+    "$HELPER" remap-key "$2" "$3"
     exit $?
     ;;
 
