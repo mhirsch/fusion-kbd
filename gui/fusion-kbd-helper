@@ -65,7 +65,7 @@ KEY_GROUPS = {
                "num_slash", "num_star", "num_minus", "num_plus", "num_enter", "num_comma", "numlk"]
 }
 
-VALID_MODES = set(range(0, 14))  # 0..13
+VALID_MODES = set(range(0, 19))  # 0..13
 
 def die(msg, code=1):
     print(msg, file=sys.stderr)
@@ -115,7 +115,9 @@ def run_preset(mode, color, brightness, speed):
         die(f"mode out of range: {mode}")
     if not (0 <= color <= 8):
         die(f"color index out of range: {color}")
-    return subprocess.call([SETMODE, str(mode), str(color), str(brightness), str(speed)])
+    cmd = [SETMODE, str(mode), str(color), str(brightness), str(speed)]
+    if mode == 3: cmd.append("1") # default direction right for wave
+    return subprocess.call(cmd)
 
 def make_and_send(kind, colors):
     for c in colors:

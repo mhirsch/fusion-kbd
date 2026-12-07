@@ -28,7 +28,7 @@ void fin_header(header_t *hdr) {
   hdr->checksum = (uint8_t)(0xff - (sum & 0xff));
 }
 
-int set_mode(libusb_device_handle *handle, uint8_t mode, uint8_t color, uint8_t brightness, uint8_t speed) {
+int set_mode(libusb_device_handle *handle, uint8_t mode, uint8_t color, uint8_t brightness, uint8_t speed, uint8_t direction) {
   header_t hdr;
 
   // Init transfer
@@ -48,7 +48,7 @@ int set_mode(libusb_device_handle *handle, uint8_t mode, uint8_t color, uint8_t 
   hdr.speedLength = speed;
   hdr.brightness = brightness;
   hdr.color      = color;
-  hdr.reserved2  = 0;
+  hdr.reserved2  = (mode == 3 && direction == 0) ? 1 : direction;
   fin_header(&hdr);
   r = libusb_control_transfer(handle, 0x21, 0x09, 0x0300, 0x0003, (uint8_t*)&hdr, 8, 0);
   if (r < 0) { printf("Control transfer 2 failed: %d\n", r); return -1; }
@@ -76,7 +76,8 @@ int main(int argc, char **argv) {
   if (libusb_claim_interface(h, 0) < 0) printf("Warning: claim iface 0 failed\n");
   if (libusb_claim_interface(h, 3) < 0) printf("Warning: claim iface 3 failed\n");
 
-  int r = set_mode(h, mode, color, bright, speed);
+  uint8_t dir = (argc > 5) ? (uint8_t)atoi(argv[5]) : 0;
+  int r = set_mode(h, mode, color, bright, speed, dir);
 
   libusb_release_interface(h, 0);
   libusb_release_interface(h, 3);

@@ -18,9 +18,10 @@
 #   kb --help                         this help
 
 declare -A M=(
-  [static]=1 [breathing]=2 [fade]=4 [marquee]=5
+  [static]=1 [breathing]=2 [wave]=3 [fade]=4 [marquee]=5
   [ripple]=6 [flash]=7 [neon]=8 [rainbow]=9
   [raindrop]=10 [circle]=11 [hedge]=12 [rotate]=13
+  [aurora]=14 [fireworks]=17
 )
 # Corrected hardware color mapping for Gigabyte 1044:7A3F:
 # 1=Red, 2=Green, 3=Yellow, 4=Blue, 5=Orange, 6=Purple, 7=Teal/Aqua, 8=Random
@@ -58,8 +59,8 @@ Usage:
   kb --last                         reapply last saved setting
   kb --help                         this help
 
-Preset modes:     static breathing fade marquee ripple flash
-                  neon rainbow raindrop circle hedge rotate
+Preset modes:     static breathing wave fade marquee ripple flash
+                  neon rainbow raindrop circle hedge rotate aurora fireworks
 Named colours:    red green yellow blue orange purple teal aqua random white
 Hex colours:      use #RRGGBB or RRGGBB format (e.g. #FF6600 or FF6600)
 Key groups:       wasd, arrows, fkeys, numbers, modifiers, numpad
@@ -67,7 +68,6 @@ Brightness:       0-50  (default 50)
 Speed:            1-10  (default 5)
 
 Note: fade, flash, ripple are keypress-reactive — press keys to see them.
-      wave (mode 3) is not supported on the Aero 1044:7a3f controller.
 USAGE
 }
 
@@ -87,7 +87,6 @@ check_hex() {
   if ! [[ "$stripped" =~ ^[0-9a-fA-F]{6}$ ]]; then
     echo "Error: '$val' is not a valid hex color." >&2
     echo "Use 6-digit hex format: #RRGGBB or RRGGBB (e.g. #FF6600 or FF6600)" >&2
-    echo "Named colors (red, blue, etc.) only work with preset modes like 'kb breathing blue'." >&2
     exit 1
   fi
 }
@@ -145,11 +144,6 @@ case "$1" in
     fi
     run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
-    ;;
-
-  wave)
-    echo "Error: wave (mode 3) is not supported on the 1044:7a3f controller." >&2
-    exit 1
     ;;
 
   solid)

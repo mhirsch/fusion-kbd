@@ -43,6 +43,8 @@ typedef struct {
 #define MODE_CIRCLE_MARQUEE 0x0b
 #define MODE_HEDGE 0x0c
 #define MODE_ROTATE 0x0d
+#define MODE_AURORA 0x0e
+#define MODE_FIREWORKS 0x11
 
 #define COLOR_RED 0x01
 #define COLOR_GREEN 0x02

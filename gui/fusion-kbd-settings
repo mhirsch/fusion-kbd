@@ -24,9 +24,10 @@ if not os.path.exists(HELPER) and os.path.exists(os.path.expanduser("~/.local/bi
     HELPER = os.path.expanduser("~/.local/bin/fusion-kbd-helper")
 
 PRESET_MODES = {
-    "Static": 1, "Breathing": 2, "Fade (keypress)": 4, "Marquee": 5,
+    "Static": 1, "Breathing": 2, "Wave": 3, "Fade (keypress)": 4, "Marquee": 5,
     "Ripple (keypress)": 6, "Flash (keypress)": 7, "Neon": 8,
-    "Rainbow": 9, "Raindrop": 10, "Circle": 11, "Hedge": 12, "Rotate": 13,
+    "Rainbow Marquee": 9, "Raindrop": 10, "Circle": 11, "Hedge": 12, "Rotate": 13,
+    "Aurora": 14, "Fireworks": 17,
 }
 NAMED_COLORS = {
     "All / Rainbow": 0, "Red": 1, "Green": 2, "Yellow": 3,
@@ -451,6 +452,31 @@ class KeyboardPreview(Gtk.DrawingArea):
                     else:
                         c = base_hw
                     return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 3: Wave (Horizontal rainbow sweep)
+                if mode == 3:
+                    rate = 0.20 + speed_inv * 0.70
+                    hue = (center_x_norm - t * rate) % 1.0
+                    c = hue_to_rgb(hue)
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 14: Aurora (Undulating curtains of emerald green, teal, and violet)
+                if mode == 14:
+                    rate = 0.15 + speed_inv * 0.45
+                    phase = math.sin(center_x_norm * 3.0 + t * rate * 2.0) * 0.18 + math.cos(center_y_norm * 2.0 - t * rate) * 0.10
+                    hue = (0.33 + phase) % 1.0
+                    c = hue_to_rgb(hue)
+                    glow = 0.55 + 0.45 * math.sin(center_x_norm * 4.0 + t * rate * 2.5)
+                    return (c[0] * glow * bright_scale, c[1] * glow * bright_scale, c[2] * glow * bright_scale)
+
+                # Mode 17: Fireworks (Random sparkling bursts)
+                if mode == 17:
+                    rate = 0.50 + speed_inv * 1.50
+                    spark_seed = ((col_idx * 59 + row_idx * 97 + int(t * rate)) % 100) / 100.0
+                    burst = 0.5 + 0.5 * math.sin(t * rate * 4.0 + spark_seed * 6.28)
+                    intensity = (burst ** 4.0) * bright_scale
+                    c = hue_to_rgb(spark_seed)
+                    return (c[0] * (0.08 + 0.92 * intensity), c[1] * (0.08 + 0.92 * intensity), c[2] * (0.08 + 0.92 * intensity))
 
                 # Mode 8: Neon
                 if mode == 8:
