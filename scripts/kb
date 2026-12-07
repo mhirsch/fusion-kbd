@@ -37,10 +37,17 @@ declare -A C=(
   [orange]=5 [purple]=6 [teal]=7 [aqua]=7 [cyan]=7
   [random]=8
 )
-STATE="${FUSION_STATE:-/var/lib/fusion-kbd/state}"
+if [ -d "/var/lib/fusion-kbd" ] && [ -w "/var/lib/fusion-kbd" ]; then
+  STATE="${FUSION_STATE:-/var/lib/fusion-kbd/state}"
+else
+  STATE="${FUSION_STATE:-$HOME/.local/state/fusion-kbd/state}"
+fi
 BIN="${FUSION_BIN:-/usr/local/bin/fusion-setmode}"
+if [ ! -x "$BIN" ] && [ -x "$HOME/.local/bin/fusion-setmode" ]; then BIN="$HOME/.local/bin/fusion-setmode"; fi
 CUSTBIN="${FUSION_CUSTBIN:-/usr/local/bin/fusion-setcustom}"
+if [ ! -x "$CUSTBIN" ] && [ -x "$HOME/.local/bin/fusion-setcustom" ]; then CUSTBIN="$HOME/.local/bin/fusion-setcustom"; fi
 MKPAYLOAD="${FUSION_MKPAYLOAD:-/usr/local/bin/kb-mkpayload}"
+if [ ! -x "$MKPAYLOAD" ] && [ -x "$HOME/.local/bin/kb-mkpayload" ]; then MKPAYLOAD="$HOME/.local/bin/kb-mkpayload"; fi
 HELPER="${FUSION_HELPER:-/usr/local/bin/fusion-kbd-helper}"
 if [ ! -x "$HELPER" ] && [ -x "$HOME/.local/bin/fusion-kbd-helper" ]; then HELPER="$HOME/.local/bin/fusion-kbd-helper"; fi
 TMPDIR=/tmp/fusion-kbd
