@@ -2,6 +2,6 @@
   "uuid": "fusion-kbd@fusionkbd.local",
   "name": "Fusion Keyboard RGB",
   "description": "Quick Settings control for the Gigabyte Fusion keyboard backlight. Toggle on/off, adjust brightness, and switch between profiles created in the Fusion Keyboard RGB app.",
-  "shell-version": ["45", "46", "47"],
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "url": "https://github.com/magoomby/fusion-kbd"
 }
