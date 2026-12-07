@@ -28,6 +28,16 @@ SETCUSTOM = "/usr/local/bin/fusion-setcustom"
 MKPAYLOAD = "/usr/local/bin/kb-mkpayload"
 PROFILES  = "/var/lib/fusion-kbd/profiles.json"
 
+# User-level fallback when running without root install
+if not os.path.exists(SETMODE) and os.path.exists(os.path.expanduser("~/.local/bin/fusion-setmode")):
+    SETMODE = os.path.expanduser("~/.local/bin/fusion-setmode")
+if not os.path.exists(SETCUSTOM) and os.path.exists(os.path.expanduser("~/.local/bin/fusion-setcustom")):
+    SETCUSTOM = os.path.expanduser("~/.local/bin/fusion-setcustom")
+if not os.path.exists(MKPAYLOAD) and os.path.exists(os.path.expanduser("~/.local/bin/kb-mkpayload")):
+    MKPAYLOAD = os.path.expanduser("~/.local/bin/kb-mkpayload")
+if not os.path.exists(PROFILES) and os.path.exists(os.path.expanduser("~/.local/state/fusion-kbd/profiles.json")):
+    PROFILES = os.path.expanduser("~/.local/state/fusion-kbd/profiles.json")
+
 # Key map and 6x21 matrix for Gigabyte AERO 15 / 17 (1044:7a3f)
 GIGABYTE_KEY_MAP = [
     [  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
