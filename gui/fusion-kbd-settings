@@ -8,7 +8,7 @@ GNOME Quick Settings extension via /var/lib/fusion-kbd/profiles.json.
 
 Applies changes by calling the privileged helper through pkexec.
 """
-import gi, json, os, subprocess
+import gi, json, os, subprocess, cairo, math
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, Gdk, GLib, Gio
@@ -16,6 +16,12 @@ from gi.repository import Gtk, Adw, Gdk, GLib, Gio
 PROFILES   = "/var/lib/fusion-kbd/profiles.json"
 HELPER     = "/usr/local/bin/fusion-kbd-helper"
 APP_ID     = "com.fusionkbd.Settings"
+
+# User-level state fallback if running outside root installation
+if not os.path.exists(PROFILES) and os.path.exists(os.path.expanduser("~/.local/state/fusion-kbd/profiles.json")):
+    PROFILES = os.path.expanduser("~/.local/state/fusion-kbd/profiles.json")
+if not os.path.exists(HELPER) and os.path.exists(os.path.expanduser("~/.local/bin/fusion-kbd-helper")):
+    HELPER = os.path.expanduser("~/.local/bin/fusion-kbd-helper")
 
 PRESET_MODES = {
     "Static": 1, "Breathing": 2, "Fade (keypress)": 4, "Marquee": 5,
@@ -27,8 +33,97 @@ NAMED_COLORS = {
     "Blue": 4, "Orange": 5, "Purple": 6, "Teal / Aqua": 7,
     "Random": 8,
 }
-PROFILE_TYPES = ["preset", "solid", "alternate", "gradient", "off"]
+PROFILE_TYPES = ["preset", "solid", "per-key", "alternate", "checker", "gradient", "off"]
+GRADIENT_SHAPES = ["Linear (Directional)", "Radial (Center-Out)"]
 
+PERKEY_GROUPS = [
+    ("wasd", "WASD Keys", "#FF0033"),
+    ("arrows", "Arrow Keys", "#00FFCC"),
+    ("space", "Spacebar", "#FFE600"),
+    ("fkeys", "Function Keys (F1-F12)", "#9900FF"),
+    ("numbers", "Number Row (1-0)", "#FF6600"),
+    ("modifiers", "Modifiers (Ctrl, Alt, Shift)", "#444444"),
+    ("numpad", "Numeric Keypad", "#0088FF"),
+    ("esc", "Escape Key", "#FF0055"),
+]
+
+HARDWARE_COLOR_MAP = {
+    0: "rainbow",
+    1: (1.0, 0.15, 0.15),
+    2: (0.15, 0.95, 0.25),
+    3: (1.0, 0.95, 0.15),
+    4: (0.15, 0.45, 1.0),
+    5: (1.0, 0.50, 0.0),
+    6: (0.70, 0.15, 1.0),
+    7: (0.0, 0.90, 0.90),
+    8: "rainbow",
+}
+
+KEYBOARD_LAYOUT = [
+    # Row 0: F-keys (total 19.0u)
+    [
+        ("ESC", 1.0, "esc", "esc"),
+        ("F1", 1.0, "f1", "fkeys"), ("F2", 1.0, "f2", "fkeys"), ("F3", 1.0, "f3", "fkeys"), ("F4", 1.0, "f4", "fkeys"),
+        ("F5", 1.0, "f5", "fkeys"), ("F6", 1.0, "f6", "fkeys"), ("F7", 1.0, "f7", "fkeys"), ("F8", 1.0, "f8", "fkeys"),
+        ("F9", 1.0, "f9", "fkeys"), ("F10", 1.0, "f10", "fkeys"), ("F11", 1.0, "f11", "fkeys"), ("F12", 1.0, "f12", "fkeys"),
+        ("Prt", 1.0, "break", "fkeys"), ("Del", 1.0, "delete", "fkeys"),
+        ("Home", 1.0, "home", "numpad"), ("PgUp", 1.0, "pageup", "numpad"), ("PgDn", 1.0, "pagedown", "numpad"), ("End", 1.0, "end", "numpad")
+    ],
+    # Row 1: Numbers (total 19.0u)
+    [
+        ("~", 1.0, "grave", "numbers"),
+        ("1", 1.0, "1", "numbers"), ("2", 1.0, "2", "numbers"), ("3", 1.0, "3", "numbers"),
+        ("4", 1.0, "4", "numbers"), ("5", 1.0, "5", "numbers"), ("6", 1.0, "6", "numbers"),
+        ("7", 1.0, "7", "numbers"), ("8", 1.0, "8", "numbers"), ("9", 1.0, "9", "numbers"),
+        ("0", 1.0, "0", "numbers"), ("-", 1.0, "minus", "numbers"), ("=", 1.0, "equal", "numbers"),
+        ("⌫", 2.0, "backspace", "numbers"),
+        ("Num", 1.0, "numlk", "numpad"), ("/", 1.0, "num_slash", "numpad"), ("*", 1.0, "num_star", "numpad"), ("-", 1.0, "num_minus", "numpad")
+    ],
+    # Row 2: Tab / QWERTY (total 19.0u)
+    [
+        ("Tab", 1.5, "tab", "modifiers"),
+        ("Q", 1.0, "q", "alphas"), ("W", 1.0, "w", "wasd"), ("E", 1.0, "e", "alphas"),
+        ("R", 1.0, "r", "alphas"), ("T", 1.0, "t", "alphas"), ("Y", 1.0, "y", "alphas"),
+        ("U", 1.0, "u", "alphas"), ("I", 1.0, "i", "alphas"), ("O", 1.0, "o", "alphas"),
+        ("P", 1.0, "p", "alphas"), ("[", 1.0, "bracket_l", "alphas"), ("]", 1.0, "plus", "alphas"),
+        ("\\", 1.5, "backtick", "alphas"),
+        ("7", 1.0, "num7", "numpad"), ("8", 1.0, "num8", "numpad"), ("9", 1.0, "num9", "numpad"),
+        ("+", 1.0, "num_plus", "numpad", 2.0)
+    ],
+    # Row 3: Caps / ASDF (total 19.0u)
+    [
+        ("Caps", 1.75, "capslock", "modifiers"),
+        ("A", 1.0, "a", "wasd"), ("S", 1.0, "s", "wasd"), ("D", 1.0, "d", "wasd"),
+        ("F", 1.0, "f", "alphas"), ("G", 1.0, "g", "alphas"), ("H", 1.0, "h", "alphas"),
+        ("J", 1.0, "j", "alphas"), ("K", 1.0, "k", "alphas"), ("L", 1.0, "l", "alphas"),
+        (";", 1.0, "semicolon", "alphas"), ("\x27", 1.0, "quote", "alphas"),
+        ("Enter", 2.25, "enter", "modifiers"),
+        ("4", 1.0, "num4", "numpad"), ("5", 1.0, "num5", "numpad"), ("6", 1.0, "num6", "numpad"),
+        (None, 1.0, None, None)
+    ],
+    # Row 4: Shift / ZXCV (total 19.0u)
+    [
+        ("Shift", 2.25, "shift_l", "modifiers"),
+        ("Z", 1.0, "z", "alphas"), ("X", 1.0, "x", "alphas"), ("C", 1.0, "c", "alphas"),
+        ("V", 1.0, "v", "alphas"), ("B", 1.0, "b", "alphas"), ("N", 1.0, "n", "alphas"),
+        ("M", 1.0, "m", "alphas"), (",", 1.0, "comma", "alphas"), (".", 1.0, "period", "alphas"),
+        ("/", 1.0, "slash", "alphas"), ("Shift", 1.75, "shift_r", "modifiers"),
+        ("▲", 1.0, "up", "arrows"),
+        ("1", 1.0, "num1", "numpad"), ("2", 1.0, "num2", "numpad"), ("3", 1.0, "num3", "numpad"),
+        ("Ent", 1.0, "num_enter", "numpad", 2.0)
+    ],
+    # Row 5: Bottom / Space (total 19.0u)
+    [
+        ("Ctrl", 1.25, "ctrl_l", "modifiers"), ("Fn", 1.0, "fn", "modifiers"),
+        ("Win", 1.25, "win", "modifiers"), ("Alt", 1.25, "alt_l", "modifiers"),
+        ("Space", 4.25, "space", "space"),
+        ("Alt", 1.0, "alt_r", "modifiers"), ("Menu", 1.0, "menu", "modifiers"),
+        ("Ctrl", 1.0, "ctrl_r", "modifiers"),
+        ("◀", 1.0, "left", "arrows"), ("▼", 1.0, "down", "arrows"), ("▶", 1.0, "right", "arrows"),
+        ("0", 2.0, "num0", "numpad"), (".", 1.0, "num_comma", "numpad"),
+        (None, 1.0, None, None)
+    ]
+]
 
 def load_profiles():
     if os.path.exists(PROFILES):
@@ -39,7 +134,6 @@ def load_profiles():
             pass
     return {"active": None, "profiles": {}}
 
-
 def save_profiles_via_helper(data):
     """Write profiles.json through the helper (it owns the root-only path)."""
     # The helper persists 'active' on apply; for full writes we use a
@@ -47,112 +141,661 @@ def save_profiles_via_helper(data):
     tmp = GLib.build_filenamev([GLib.get_tmp_dir(), "fusionkbd_profiles.json"])
     with open(tmp, "w") as f:
         json.dump(data, f, indent=2)
+    if os.access(HELPER, os.X_OK) and subprocess.call([HELPER, "import-profiles", tmp]) == 0:
+        return 0
     return subprocess.call(["pkexec", HELPER, "import-profiles", tmp])
-
 
 def hex_to_rgba(h):
     rgba = Gdk.RGBA()
     rgba.parse(h)
     return rgba
 
-
 def rgba_to_hex(rgba):
     return "#{:02X}{:02X}{:02X}".format(
         int(rgba.red * 255), int(rgba.green * 255), int(rgba.blue * 255)
     )
 
+def hex_to_rgb_tuple(h, default=(0.5, 0.5, 0.5)):
+    if not h:
+        return default
+    h = h.lstrip("#")
+    if len(h) != 6:
+        return default
+    try:
+        return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+    except ValueError:
+        return default
+
+def lerp_rgb(c1, c2, t):
+    t = max(0.0, min(1.0, t))
+    return (
+        c1[0] + (c2[0] - c1[0]) * t,
+        c1[1] + (c2[1] - c1[1]) * t,
+        c1[2] + (c2[2] - c1[2]) * t,
+    )
+
+def hue_to_rgb(h):
+    h = h % 1.0
+    t = h * 6.0
+    if t < 1.0: return (1.0, t, 0.0)
+    elif t < 2.0: return (2.0 - t, 1.0, 0.0)
+    elif t < 3.0: return (0.0, 1.0, t - 2.0)
+    elif t < 4.0: return (0.0, 4.0 - t, 1.0)
+    elif t < 5.0: return (t - 4.0, 0.0, 1.0)
+    else: return (1.0, 0.0, 6.0 - t)
+
+def is_profile_animated(p):
+    if not p:
+        return False
+    ptype = p.get("type", "preset")
+    if ptype == "preset":
+        return p.get("mode", 1) != 1
+    return False
+
+class KeyboardPreview(Gtk.DrawingArea):
+    """
+    Renders all individual keys as black chiclet keycaps with backlit glow.
+    When interactive=True (in editor), provides draggable control handles for
+    positioning 2D Linear and Radial gradients in real time with event sequence claiming.
+    """
+    def __init__(self, profile=None, interactive=False, on_change=None):
+        super().__init__()
+        self.profile = profile or {}
+        self.interactive = interactive
+        self.on_change = on_change
+
+        self._tick_id = None
+        self._current_time = 0.0
+        self._active_node = None
+        self._hover_node = None
+        self._drag_start_x = 0.0
+        self._drag_start_y = 0.0
+
+        self.set_content_width(500)
+        self.set_content_height(165)
+        self.set_size_request(460, 150)
+        self.set_hexpand(True)
+        self.set_vexpand(False)
+        self.set_draw_func(self._draw_func)
+
+        if self.interactive:
+            # Capture-phase drag controller so dragging handles never moves the parent window
+            drag = Gtk.GestureDrag()
+            drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            drag.connect("drag-begin", self._on_drag_begin)
+            drag.connect("drag-update", self._on_drag_update)
+            drag.connect("drag-end", self._on_drag_end)
+            self.add_controller(drag)
+
+            # Capture-phase motion controller for hover & cursor feedback
+            motion = Gtk.EventControllerMotion()
+            motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            motion.connect("motion", self._on_motion)
+            motion.connect("leave", self._on_leave)
+            self.add_controller(motion)
+
+        self._update_tick_state()
+
+    def set_profile(self, profile):
+        self.profile = profile or {}
+        self._update_tick_state()
+        self.queue_draw()
+
+    def _update_tick_state(self):
+        should_animate = is_profile_animated(self.profile)
+        if should_animate and self._tick_id is None:
+            self._tick_id = self.add_tick_callback(self._on_tick)
+        elif not should_animate and self._tick_id is not None:
+            self.remove_tick_callback(self._tick_id)
+            self._tick_id = None
+
+    def _on_tick(self, widget, frame_clock):
+        self._current_time = frame_clock.get_frame_time() / 1_000_000.0
+        self.queue_draw()
+        return GLib.SOURCE_CONTINUE
+
+    def _get_node_positions(self, kw, kh, kx, ky):
+        p = self.profile or {}
+        shape = p.get("shape", "linear").lower()
+        if "radial" in shape:
+            def1, def2 = [0.45, 0.50], [0.90, 0.50]
+        else:
+            def1, def2 = [0.05, 0.50], [0.95, 0.50]
+
+        n1 = p.get("node1", def1)
+        n2 = p.get("node2", def2)
+        px1 = kx + n1[0] * kw
+        py1 = ky + n1[1] * kh
+        px2 = kx + n2[0] * kw
+        py2 = ky + n2[1] * kh
+        return (px1, py1), (px2, py2)
+
+    def _hit_test(self, x, y):
+        if not self.interactive or self.profile.get("type") != "gradient":
+            return None
+        w, h = self.get_width(), self.get_height()
+        kx, ky, kw, kh = 8, 8, w - 16, h - 16
+        (px1, py1), (px2, py2) = self._get_node_positions(kw, kh, kx, ky)
+        hit_radius = 22.0
+        d1 = math.hypot(x - px1, y - py1)
+        d2 = math.hypot(x - px2, y - py2)
+        if d1 <= hit_radius: return 1
+        if d2 <= hit_radius: return 2
+        return None
+
+    def _on_motion(self, controller, x, y):
+        hit = self._hit_test(x, y)
+        if hit != self._hover_node:
+            self._hover_node = hit
+            if hit:
+                self.set_cursor_from_name("grab")
+            else:
+                self.set_cursor_from_name("default")
+            self.queue_draw()
+
+    def _on_leave(self, controller):
+        if self._hover_node:
+            self._hover_node = None
+            self.set_cursor_from_name("default")
+            self.queue_draw()
+
+    def _on_drag_begin(self, gesture, start_x, start_y):
+        self._active_node = self._hit_test(start_x, start_y)
+        if self._active_node:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._drag_start_x = start_x
+            self._drag_start_y = start_y
+            self.set_cursor_from_name("grabbing")
+        else:
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
+
+    def _on_drag_update(self, gesture, offset_x, offset_y):
+        if not self._active_node:
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        w, h = self.get_width(), self.get_height()
+        kx, ky, kw, kh = 8, 8, w - 16, h - 16
+        new_px = self._drag_start_x + offset_x
+        new_py = self._drag_start_y + offset_y
+
+        nx = max(0.0, min(1.0, (new_px - kx) / kw))
+        ny = max(0.0, min(1.0, (new_py - ky) / kh))
+
+        if self._active_node == 1:
+            self.profile["node1"] = [round(nx, 3), round(ny, 3)]
+        elif self._active_node == 2:
+            self.profile["node2"] = [round(nx, 3), round(ny, 3)]
+
+        self.queue_draw()
+        if self.on_change:
+            self.on_change(self.profile)
+
+    def _on_drag_end(self, gesture, offset_x, offset_y):
+        if self._active_node:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._active_node = None
+            self.set_cursor_from_name("grab" if self._hover_node else "default")
+            self.queue_draw()
+            if self.on_change:
+                self.on_change(self.profile)
+
+    def _draw_round_rect(self, cr, x, y, w, h, r=2.5):
+        r = max(1.0, min(r, w / 2, h / 2))
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -1.5707963, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, 1.5707963)
+        cr.arc(x + r, y + h - r, r, 1.5707963, 3.1415926)
+        cr.arc(x + r, y + r, r, 3.1415926, 4.7123889)
+        cr.close_path()
+
+    def _draw_func(self, area, cr, width, height):
+        p = self.profile or {}
+        ptype = p.get("type", "preset")
+        mode = p.get("mode", 1)
+        speed_raw = max(1, min(10, p.get("speed", 5)))
+        speed_inv = (11 - speed_raw) / 10.0
+        bright_scale = p.get("brightness", 50) / 50.0
+        t = self._current_time
+
+        # 1. Base Laptop Chassis
+        self._draw_round_rect(cr, 2, 2, width - 4, height - 4, 10)
+        cr.set_source_rgb(0.09, 0.09, 0.11)
+        cr.fill_preserve()
+        cr.set_source_rgb(0.20, 0.21, 0.25)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+        # 2. Recessed Keyboard Well
+        kx, ky = 8, 8
+        kw, kh = width - 16, height - 16
+        self._draw_round_rect(cr, kx, ky, kw, kh, 6)
+        cr.set_source_rgb(0.04, 0.04, 0.05)
+        cr.fill()
+
+        u_w = kw / 19.0
+        u_h = kh / 6.0
+        gap = 1.8
+
+        shape = p.get("shape", "linear").lower()
+        is_radial = "radial" in shape
+        def1 = [0.45, 0.50] if is_radial else [0.05, 0.50]
+        def2 = [0.90, 0.50] if is_radial else [0.95, 0.50]
+        n1 = p.get("node1", def1)
+        n2 = p.get("node2", def2)
+        x1, y1 = n1[0], n1[1]
+        x2, y2 = n2[0], n2[1]
+
+        def get_color_for_key(key_id, group_id, center_x_ratio, center_y_ratio, col_idx, row_idx):
+            if ptype == "off":
+                return (0.12, 0.13, 0.15)
+
+            if ptype == "solid":
+                base = hex_to_rgb_tuple(p.get("color1", "#FF6600"), (1.0, 0.4, 0.0))
+                return (base[0] * bright_scale, base[1] * bright_scale, base[2] * bright_scale)
+
+            if ptype == "alternate":
+                c1 = hex_to_rgb_tuple(p.get("color1", "#FF0000"))
+                c2 = hex_to_rgb_tuple(p.get("color2", "#0000FF"))
+                chosen = c1 if (col_idx % 2 == 0) else c2
+                return (chosen[0] * bright_scale, chosen[1] * bright_scale, chosen[2] * bright_scale)
+
+            if ptype == "checker":
+                c1 = hex_to_rgb_tuple(p.get("color1", "#FF00FF"))
+                c2 = hex_to_rgb_tuple(p.get("color2", "#FFFF00"))
+                chosen = c1 if ((row_idx + col_idx) % 2 == 0) else c2
+                return (chosen[0] * bright_scale, chosen[1] * bright_scale, chosen[2] * bright_scale)
+
+            if ptype == "gradient":
+                c1 = hex_to_rgb_tuple(p.get("color1", "#FF3300"))
+                c2 = hex_to_rgb_tuple(p.get("color2", "#0066FF"))
+                kx_norm = center_x_ratio
+                ky_norm = center_y_ratio
+
+                if is_radial:
+                    r = math.hypot(x2 - x1, y2 - y1)
+                    d = math.hypot(kx_norm - x1, ky_norm - y1)
+                    t_val = max(0.0, min(1.0, d / r if r > 0 else 0.0))
+                else:
+                    vx = x2 - x1
+                    vy = y2 - y1
+                    l2 = vx*vx + vy*vy
+                    if l2 > 0:
+                        proj = ((kx_norm - x1) * vx + (ky_norm - y1) * vy) / l2
+                        t_val = max(0.0, min(1.0, proj))
+                    else:
+                        t_val = 0.0
+
+                g_col = lerp_rgb(c1, c2, t_val)
+                return (g_col[0] * bright_scale, g_col[1] * bright_scale, g_col[2] * bright_scale)
+
+            if ptype in ("per-key", "custom"):
+                keys_map = p.get("keys", {})
+                if key_id and key_id in keys_map:
+                    chosen = hex_to_rgb_tuple(keys_map[key_id])
+                elif group_id and group_id in keys_map:
+                    chosen = hex_to_rgb_tuple(keys_map[group_id])
+                else:
+                    chosen = hex_to_rgb_tuple(p.get("base_color", "#000022"), (0.10, 0.10, 0.18))
+                return (chosen[0] * bright_scale, chosen[1] * bright_scale, chosen[2] * bright_scale)
+
+            if ptype == "preset":
+                col_code = p.get("color", 7)
+                base_hw = HARDWARE_COLOR_MAP.get(col_code, (0.0, 0.9, 0.9))
+                if base_hw == "rainbow":
+                    base_hw = (0.0, 0.9, 0.9)
+
+                # Mode 1: Static
+                if mode == 1:
+                    if col_code in (0, 8):
+                        c = hue_to_rgb(center_x_ratio)
+                    else:
+                        c = base_hw
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 8: Neon
+                if mode == 8:
+                    rate = 0.10 + speed_inv * 0.35
+                    hue = (t * rate) % 1.0
+                    c = hue_to_rgb(hue)
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 9: Rainbow Marquee
+                if mode == 9:
+                    rate = 0.18 + speed_inv * 0.60
+                    hue = (center_x_ratio - t * rate) % 1.0
+                    c = hue_to_rgb(hue)
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 2: Breathing
+                if mode == 2:
+                    freq = 0.40 + speed_inv * 0.80
+                    pulse = 0.5 + 0.5 * math.sin(t * freq * 2.0 * math.pi)
+                    intensity = (0.12 + 0.88 * pulse) * bright_scale
+                    if col_code in (0, 8):
+                        c = hue_to_rgb(center_x_ratio)
+                        return (c[0] * intensity, c[1] * intensity, c[2] * intensity)
+                    return (base_hw[0] * intensity, base_hw[1] * intensity, base_hw[2] * intensity)
+
+                # Mode 13: Rotate
+                if mode == 13:
+                    dx = center_x_ratio - 0.5
+                    dy = center_y_ratio - 0.5
+                    angle = math.atan2(dy, dx)
+                    rate = 0.15 + speed_inv * 0.50
+                    hue = (angle / (2.0 * math.pi) + t * rate) % 1.0
+                    c = hue_to_rgb(hue)
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 10: Raindrop
+                if mode == 10:
+                    k_seed = ((col_idx * 47 + row_idx * 89 + hash(key_id or '')) % 1000) / 1000.0
+                    rate = 0.8 + speed_inv * 1.5
+                    sparkle = 0.5 + 0.5 * math.sin(t * rate * 3.5 + k_seed * 6.28)
+                    intensity = (sparkle ** 3.0) * bright_scale
+                    c = hue_to_rgb(k_seed)
+                    return (c[0] * (0.10 + 0.90 * intensity), c[1] * (0.10 + 0.90 * intensity), c[2] * (0.10 + 0.90 * intensity))
+
+                # Mode 11: Circle
+                if mode == 11:
+                    dx = center_x_ratio - 0.5
+                    dy = (center_y_ratio - 0.5) * (kh / kw)
+                    dist = math.hypot(dx, dy)
+                    rate = 0.25 + speed_inv * 0.70
+                    hue = (dist * 3.0 - t * rate) % 1.0
+                    c = hue_to_rgb(hue)
+                    return (c[0] * bright_scale, c[1] * bright_scale, c[2] * bright_scale)
+
+                # Mode 5, 12: Marquee / Hedge
+                if mode in (5, 12):
+                    rate = 0.30 + speed_inv * 0.70
+                    beam_pos = (t * rate) % 1.0
+                    dist = abs(center_x_ratio - beam_pos)
+                    intensity = max(0.12, 1.0 - dist * 3.5) * bright_scale
+                    return (base_hw[0] * intensity, base_hw[1] * intensity, base_hw[2] * intensity)
+
+                # Mode 4, 6, 7: Reactive
+                if mode in (4, 6, 7):
+                    rate = 0.5 + speed_inv * 0.8
+                    pulse = 0.5 + 0.5 * math.sin(t * rate * 3.0 + center_x_ratio * 4.0)
+                    intensity = (0.2 + 0.8 * pulse) * bright_scale
+                    return (base_hw[0] * intensity, base_hw[1] * intensity, base_hw[2] * intensity)
+
+            return (0.2, 0.2, 0.25)
+
+        # Draw all 100 individual backlit chiclet keys
+        for r_idx, row in enumerate(KEYBOARD_LAYOUT):
+            cur_x = kx + 1.0
+            cur_y = ky + r_idx * u_h + 1.0
+
+            for col_idx, item in enumerate(row):
+                lbl = item[0]
+                w_units = item[1]
+                key_id = item[2]
+                group_id = item[3] if len(item) > 3 else None
+                h_units = item[4] if len(item) > 4 else 1.0
+
+                w_px = w_units * u_w - gap
+                h_px = h_units * u_h - gap
+
+                if lbl is not None:
+                    center_x_norm = (cur_x + w_px / 2.0 - kx) / kw
+                    center_y_norm = (cur_y + h_px / 2.0 - ky) / kh
+                    col = get_color_for_key(key_id, group_id, center_x_norm, center_y_norm, col_idx, r_idx)
+
+                    # 1. Subtle perimeter halo
+                    self._draw_round_rect(cr, cur_x - 0.7, cur_y - 0.7, w_px + 1.4, h_px + 1.4, 3.2)
+                    cr.set_source_rgba(col[0], col[1], col[2], 0.24)
+                    cr.fill()
+
+                    # 2. Solid black keycap body
+                    self._draw_round_rect(cr, cur_x, cur_y, w_px, h_px, 2.5)
+                    cr.set_source_rgb(0.08, 0.08, 0.10)
+                    cr.fill_preserve()
+
+                    # 3. External stroke (colored perimeter)
+                    cr.set_source_rgba(col[0], col[1], col[2], 0.78)
+                    cr.set_line_width(0.85)
+                    cr.stroke()
+
+                    # 4. Under-key accent line
+                    cr.set_source_rgba(col[0], col[1], col[2], 0.95)
+                    cr.set_line_width(1.5)
+                    cr.move_to(cur_x + 1.2, cur_y + h_px - 0.7)
+                    cr.line_to(cur_x + w_px - 1.2, cur_y + h_px - 0.7)
+                    cr.stroke()
+
+                    # 5. Glowing letter/symbol on the black keycap
+                    lum = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]
+                    if lum < 0.06:
+                        cr.set_source_rgb(0.24, 0.25, 0.28)
+                    else:
+                        lr = min(1.0, col[0] * 1.15 + 0.05)
+                        lg = min(1.0, col[1] * 1.15 + 0.05)
+                        lb = min(1.0, col[2] * 1.15 + 0.05)
+                        cr.set_source_rgb(lr, lg, lb)
+
+                    cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                    font_size = 6.8 if len(lbl) <= 2 else (5.5 if len(lbl) <= 4 else 4.6)
+                    cr.set_font_size(font_size)
+                    ext = cr.text_extents(lbl)
+                    tx = cur_x + (w_px - ext.width) / 2.0 - ext.x_bearing
+                    ty = cur_y + (h_px - ext.height) / 2.0 - ext.y_bearing - 0.8
+                    cr.move_to(tx, ty)
+                    cr.show_text(lbl)
+
+                cur_x += w_units * u_w
+
+        # 3. Interactive Draggable Gradient Handles
+        if self.interactive and ptype == "gradient":
+            (px1, py1), (px2, py2) = self._get_node_positions(kw, kh, kx, ky)
+            c1_rgb = hex_to_rgb_tuple(p.get("color1", "#FF3300"))
+            c2_rgb = hex_to_rgb_tuple(p.get("color2", "#0066FF"))
+
+            cr.set_line_width(1.6)
+            cr.set_dash([4.0, 4.0])
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.55)
+
+            if is_radial:
+                rad_px = math.hypot(px2 - px1, py2 - py1)
+                cr.arc(px1, py1, max(4.0, rad_px), 0, 2 * math.pi)
+                cr.stroke()
+                cr.move_to(px1, py1)
+                cr.line_to(px2, py2)
+                cr.stroke()
+            else:
+                cr.move_to(px1, py1)
+                cr.line_to(px2, py2)
+                cr.stroke()
+
+            cr.set_dash([])
+
+            def draw_handle(hx, hy, col, is_active, is_hover, label):
+                rad = 12.0 if (is_active or is_hover) else 10.0
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.65)
+                cr.arc(hx, hy, rad + 2.5, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+                cr.set_line_width(2.2 if (is_active or is_hover) else 1.8)
+                cr.arc(hx, hy, rad, 0, 2 * math.pi)
+                cr.stroke_preserve()
+                cr.set_source_rgb(col[0], col[1], col[2])
+                cr.fill()
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+                cr.arc(hx, hy, 2.8, 0, 2 * math.pi)
+                cr.fill()
+
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(8.0)
+                ext = cr.text_extents(label)
+                bx = hx - ext.width / 2.0 - 4.0
+                by = hy + rad + 3.0
+                bw = ext.width + 8.0
+                bh = ext.height + 5.0
+                self._draw_round_rect(cr, bx, by, bw, bh, 3.0)
+                cr.set_source_rgba(0.05, 0.05, 0.08, 0.85)
+                cr.fill()
+                cr.set_source_rgb(1.0, 1.0, 1.0)
+                cr.move_to(hx - ext.width / 2.0 - ext.x_bearing, by + (bh - ext.height) / 2.0 - ext.y_bearing)
+                cr.show_text(label)
+
+            n1_label = "Center" if is_radial else "Start"
+            n2_label = "Radius" if is_radial else "End"
+            draw_handle(px1, py1, c1_rgb, self._active_node == 1, self._hover_node == 1, n1_label)
+            draw_handle(px2, py2, c2_rgb, self._active_node == 2, self._hover_node == 2, n2_label)
 
 class ProfileEditor(Adw.Window):
     def __init__(self, parent, name, profile, on_save):
         super().__init__(title="Edit Profile", transient_for=parent, modal=True)
-        self.set_default_size(420, 520)
+        self.set_default_size(540, 780)
         self.on_save = on_save
         self.orig_name = name
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         toolbar.add_top_bar(header)
-        self.set_content(toolbar)
 
         page = Adw.PreferencesPage()
         toolbar.set_content(page)
-        group = Adw.PreferencesGroup()
-        page.add(group)
+        self.set_content(toolbar)
 
-        # Name
+        # 1. Preview Group inside Page (Content area, never a window drag region)
+        self.preview_group = Adw.PreferencesGroup(title="Live Keyboard Preview")
+        self.preview = KeyboardPreview(profile, interactive=True, on_change=self._on_preview_node_dragged)
+        self.preview_group.add(self.preview)
+        page.add(self.preview_group)
+
+        # 2. Profile Settings Group
+        self.general_group = Adw.PreferencesGroup(title="Profile Settings")
+        page.add(self.general_group)
+
         self.name_row = Adw.EntryRow(title="Profile name")
         self.name_row.set_text(name)
-        group.add(self.name_row)
+        self.general_group.add(self.name_row)
 
-        # Type
         self.type_row = Adw.ComboRow(title="Type")
         self.type_model = Gtk.StringList.new(PROFILE_TYPES)
         self.type_row.set_model(self.type_model)
         ptype = profile.get("type", "preset")
+        if ptype == "custom": ptype = "per-key"
         self.type_row.set_selected(PROFILE_TYPES.index(ptype) if ptype in PROFILE_TYPES else 0)
         self.type_row.connect("notify::selected", self._on_type_changed)
-        group.add(self.type_row)
+        self.general_group.add(self.type_row)
 
-        # Preset mode
+        # 3. Preset Mode & Color Group
+        self.preset_group = Adw.PreferencesGroup(title="Preset Options")
+        page.add(self.preset_group)
+
         self.mode_row = Adw.ComboRow(title="Mode")
         self.mode_model = Gtk.StringList.new(list(PRESET_MODES.keys()))
         self.mode_row.set_model(self.mode_model)
         cur_mode = profile.get("mode", 1)
         mode_names = list(PRESET_MODES.values())
         self.mode_row.set_selected(mode_names.index(cur_mode) if cur_mode in mode_names else 0)
-        group.add(self.mode_row)
+        self.mode_row.connect("notify::selected", self._on_mode_changed)
+        self.preset_group.add(self.mode_row)
 
-        # Named color (for preset)
         self.color_row = Adw.ComboRow(title="Color")
         self.color_model = Gtk.StringList.new(list(NAMED_COLORS.keys()))
         self.color_row.set_model(self.color_model)
         cur_col = profile.get("color", 7)
         col_vals = list(NAMED_COLORS.values())
         self.color_row.set_selected(col_vals.index(cur_col) if cur_col in col_vals else 7)
-        group.add(self.color_row)
+        self.color_row.connect("notify::selected", lambda *_: self._update_preview())
+        self.preset_group.add(self.color_row)
 
-        # Hex color 1
+        # 4. Custom Colors Group (Solid / Alternate / Checker / Gradient)
+        self.custom_colors_group = Adw.PreferencesGroup(title="Custom Colors")
+        page.add(self.custom_colors_group)
+
+        self.grad_shape_row = Adw.ComboRow(title="Gradient Shape")
+        self.grad_shape_model = Gtk.StringList.new(GRADIENT_SHAPES)
+        self.grad_shape_row.set_model(self.grad_shape_model)
+        cur_shape = profile.get("shape", "linear").lower()
+        self.grad_shape_row.set_selected(1 if "radial" in cur_shape else 0)
+        self.grad_shape_row.connect("notify::selected", self._on_grad_shape_changed)
+        self.custom_colors_group.add(self.grad_shape_row)
+
         self.color1_row = Adw.ActionRow(title="Color 1")
         self.color1_btn = Gtk.ColorButton()
-        self.color1_btn.set_rgba(hex_to_rgba(profile.get("color1", "#FF6600")))
+        self.color1_btn.set_rgba(hex_to_rgba(profile.get("color1", "#FF3300")))
         self.color1_btn.set_valign(Gtk.Align.CENTER)
+        self.color1_btn.connect("color-set", lambda *_: self._update_preview())
         self.color1_row.add_suffix(self.color1_btn)
-        group.add(self.color1_row)
+        self.custom_colors_group.add(self.color1_row)
 
-        # Hex color 2
         self.color2_row = Adw.ActionRow(title="Color 2")
         self.color2_btn = Gtk.ColorButton()
-        self.color2_btn.set_rgba(hex_to_rgba(profile.get("color2", "#0000FF")))
+        self.color2_btn.set_rgba(hex_to_rgba(profile.get("color2", "#0066FF")))
         self.color2_btn.set_valign(Gtk.Align.CENTER)
+        self.color2_btn.connect("color-set", lambda *_: self._update_preview())
         self.color2_row.add_suffix(self.color2_btn)
-        group.add(self.color2_row)
+        self.custom_colors_group.add(self.color2_row)
 
-        # Brightness
+        # 5. Per-Key Lighting Group
+        self.perkey_group = Adw.PreferencesGroup(title="Per-Key and Zone Lighting")
+        page.add(self.perkey_group)
+
+        self.base_color_row = Adw.ActionRow(title="Keyboard Base / Background")
+        self.base_color_btn = Gtk.ColorButton()
+        self.base_color_btn.set_rgba(hex_to_rgba(profile.get("base_color", "#000022")))
+        self.base_color_btn.set_valign(Gtk.Align.CENTER)
+        self.base_color_btn.connect("color-set", lambda *_: self._update_preview())
+        self.base_color_row.add_suffix(self.base_color_btn)
+        self.perkey_group.add(self.base_color_row)
+
+        saved_keys = profile.get("keys", {})
+        self.perkey_buttons = {}
+        for grp_id, grp_label, def_col in PERKEY_GROUPS:
+            row = Adw.ActionRow(title=grp_label)
+            btn = Gtk.ColorButton()
+            c_val = saved_keys.get(grp_id, def_col)
+            btn.set_rgba(hex_to_rgba(c_val))
+            btn.set_valign(Gtk.Align.CENTER)
+            btn.connect("color-set", lambda *_: self._update_preview())
+            row.add_suffix(btn)
+            self.perkey_group.add(row)
+            self.perkey_buttons[grp_id] = btn
+
+        self.custom_keys_row = Adw.EntryRow(title="Individual key overrides (e.g. q=#FF0000, tab=#00FF00)")
+        extra_keys = []
+        for k, v in saved_keys.items():
+            if k not in [g[0] for g in PERKEY_GROUPS]:
+                extra_keys.append(f"{k}={v}")
+        if extra_keys:
+            self.custom_keys_row.set_text(", ".join(extra_keys))
+        self.custom_keys_row.connect("changed", lambda *_: self._update_preview())
+        self.perkey_group.add(self.custom_keys_row)
+
+        # 6. Brightness and Speed Group
+        self.adjust_group = Adw.PreferencesGroup(title="Brightness and Speed")
+        page.add(self.adjust_group)
+
         self.bright_row = Adw.ActionRow(title="Brightness")
         self.bright_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 50, 1)
         self.bright_scale.set_value(profile.get("brightness", 50))
         self.bright_scale.set_hexpand(True)
         self.bright_scale.set_draw_value(True)
-        self.bright_scale.set_size_request(180, -1)
+        self.bright_scale.set_size_request(200, -1)
         self.bright_scale.set_valign(Gtk.Align.CENTER)
+        self.bright_scale.connect("value-changed", lambda *_: self._update_preview())
         self.bright_row.add_suffix(self.bright_scale)
-        group.add(self.bright_row)
+        self.adjust_group.add(self.bright_row)
 
-        # Speed
-        self.speed_row = Adw.ActionRow(title="Speed")
+        self.speed_row = Adw.ActionRow(title="Speed", subtitle="1 (Fastest) to 10 (Slowest)")
         self.speed_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
         self.speed_scale.set_value(profile.get("speed", 5))
         self.speed_scale.set_hexpand(True)
         self.speed_scale.set_draw_value(True)
-        self.speed_scale.set_size_request(180, -1)
+        self.speed_scale.set_size_request(200, -1)
         self.speed_scale.set_valign(Gtk.Align.CENTER)
+        self.speed_scale.connect("value-changed", lambda *_: self._update_preview())
         self.speed_row.add_suffix(self.speed_scale)
-        group.add(self.speed_row)
+        self.adjust_group.add(self.speed_row)
 
-        # Save / Cancel
+        # 7. Save / Cancel Buttons
         btn_group = Adw.PreferencesGroup()
         page.add(btn_group)
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, halign=Gtk.Align.CENTER)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, halign=Gtk.Align.CENTER, margin_top=8, margin_bottom=16)
         cancel = Gtk.Button(label="Cancel")
         cancel.connect("clicked", lambda *_: self.close())
         save = Gtk.Button(label="Save")
@@ -163,26 +806,70 @@ class ProfileEditor(Adw.Window):
         btn_group.add(box)
 
         self._update_visibility(ptype)
+        self._update_preview()
+
+    def _on_preview_node_dragged(self, updated_profile):
+        pass
+
+    def _on_grad_shape_changed(self, *_):
+        ptype = PROFILE_TYPES[self.type_row.get_selected()]
+        if ptype == "gradient":
+            is_radial = (self.grad_shape_row.get_selected() == 1)
+            self.preview.profile["shape"] = "radial" if is_radial else "linear"
+            if is_radial:
+                self.preview.profile["node1"] = [0.45, 0.50]
+                self.preview.profile["node2"] = [0.90, 0.50]
+                self.color1_row.set_title("Center Color")
+                self.color2_row.set_title("Outer Color")
+            else:
+                self.preview.profile["node1"] = [0.05, 0.50]
+                self.preview.profile["node2"] = [0.95, 0.50]
+                self.color1_row.set_title("Start Color")
+                self.color2_row.set_title("End Color")
+            self._update_preview()
 
     def _on_type_changed(self, *_):
-        self._update_visibility(PROFILE_TYPES[self.type_row.get_selected()])
+        ptype = PROFILE_TYPES[self.type_row.get_selected()]
+        self._update_visibility(ptype)
+        self._update_preview()
+
+    def _on_mode_changed(self, *_):
+        ptype = PROFILE_TYPES[self.type_row.get_selected()]
+        self._update_visibility(ptype)
+        self._update_preview()
 
     def _update_visibility(self, ptype):
         is_preset = ptype == "preset"
-        is_hex2 = ptype in ("alternate", "gradient")
-        is_hex1 = ptype in ("solid", "alternate", "gradient")
-        self.mode_row.set_visible(is_preset)
-        self.color_row.set_visible(is_preset)
-        self.speed_row.set_visible(is_preset)
-        self.color1_row.set_visible(is_hex1)
+        is_perkey = ptype == "per-key"
+        is_gradient = ptype == "gradient"
+        is_custom_cols = ptype in ("solid", "alternate", "checker", "gradient")
+        is_hex2 = ptype in ("alternate", "checker", "gradient")
+
+        self.preset_group.set_visible(is_preset)
+        self.custom_colors_group.set_visible(is_custom_cols)
+        self.grad_shape_row.set_visible(is_gradient)
         self.color2_row.set_visible(is_hex2)
+        self.perkey_group.set_visible(is_perkey)
+
+        if is_gradient:
+            is_radial = (self.grad_shape_row.get_selected() == 1)
+            self.color1_row.set_title("Center Color" if is_radial else "Start Color")
+            self.color2_row.set_title("Outer Color" if is_radial else "End Color")
+            self.preview_group.set_title("Live Gradient Preview (Drag Handles on Keyboard)")
+        else:
+            self.color1_row.set_title("Color 1")
+            self.color2_row.set_title("Color 2")
+            self.preview_group.set_title("Live Keyboard Preview")
+
+        self.adjust_group.set_visible(ptype != "off")
         self.bright_row.set_visible(ptype != "off")
 
-    def _on_save_clicked(self, *_):
+        cur_mode = list(PRESET_MODES.values())[self.mode_row.get_selected()]
+        is_animated_preset = (is_preset and cur_mode != 1)
+        self.speed_row.set_visible(is_animated_preset)
+
+    def _build_current_profile_dict(self):
         ptype = PROFILE_TYPES[self.type_row.get_selected()]
-        name = self.name_row.get_text().strip()
-        if not name:
-            return
         p = {"type": ptype, "brightness": int(self.bright_scale.get_value())}
         if ptype == "preset":
             p["mode"] = list(PRESET_MODES.values())[self.mode_row.get_selected()]
@@ -190,17 +877,49 @@ class ProfileEditor(Adw.Window):
             p["speed"] = int(self.speed_scale.get_value())
         elif ptype == "solid":
             p["color1"] = rgba_to_hex(self.color1_btn.get_rgba())
-        elif ptype in ("alternate", "gradient"):
+        elif ptype in ("alternate", "checker"):
             p["color1"] = rgba_to_hex(self.color1_btn.get_rgba())
             p["color2"] = rgba_to_hex(self.color2_btn.get_rgba())
+        elif ptype == "gradient":
+            p["color1"] = rgba_to_hex(self.color1_btn.get_rgba())
+            p["color2"] = rgba_to_hex(self.color2_btn.get_rgba())
+            p["shape"] = "radial" if self.grad_shape_row.get_selected() == 1 else "linear"
+            p["node1"] = self.preview.profile.get("node1", [0.45, 0.50] if p["shape"] == "radial" else [0.05, 0.50])
+            p["node2"] = self.preview.profile.get("node2", [0.90, 0.50] if p["shape"] == "radial" else [0.95, 0.50])
+        elif ptype == "per-key":
+            p["base_color"] = rgba_to_hex(self.base_color_btn.get_rgba())
+            keys_dict = {}
+            for grp_id, btn in self.perkey_buttons.items():
+                keys_dict[grp_id] = rgba_to_hex(btn.get_rgba())
+            extra_text = self.custom_keys_row.get_text().strip()
+            if extra_text:
+                for pair in extra_text.split(","):
+                    pair = pair.strip()
+                    if "=" in pair:
+                        k, v = pair.split("=", 1)
+                        k, v = k.strip(), v.strip()
+                        if not v.startswith("#") and len(v) == 6:
+                            v = "#" + v
+                        keys_dict[k] = v
+            p["keys"] = keys_dict
+        return p
+
+    def _update_preview(self):
+        p = self._build_current_profile_dict()
+        self.preview.set_profile(p)
+
+    def _on_save_clicked(self, *_):
+        name = self.name_row.get_text().strip()
+        if not name:
+            return
+        p = self._build_current_profile_dict()
         self.on_save(self.orig_name, name, p)
         self.close()
-
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Fusion Keyboard RGB")
-        self.set_default_size(480, 600)
+        self.set_default_size(540, 750)
         self.data = load_profiles()
 
         toolbar = Adw.ToolbarView()
@@ -210,10 +929,17 @@ class MainWindow(Adw.ApplicationWindow):
         new_btn.connect("clicked", self._on_new)
         header.pack_start(new_btn)
         toolbar.add_top_bar(header)
-        self.set_content(toolbar)
 
         self.page = Adw.PreferencesPage()
         toolbar.set_content(self.page)
+        self.set_content(toolbar)
+
+        # Active Keyboard Preview inside Page Content
+        preview_group = Adw.PreferencesGroup(title="Active Keyboard Preview")
+        self.preview = KeyboardPreview()
+        preview_group.add(self.preview)
+        self.page.add(preview_group)
+
         self._rebuild()
 
     def _rebuild(self):
@@ -228,6 +954,14 @@ class MainWindow(Adw.ApplicationWindow):
         profs = self.data.get("profiles", {})
         active = self.data.get("active")
 
+        if active and active in profs:
+            self.preview.set_profile(profs[active])
+        elif profs:
+            first_name = list(profs.keys())[0]
+            self.preview.set_profile(profs[first_name])
+        else:
+            self.preview.set_profile({"type": "off"})
+
         if not profs:
             empty = Adw.ActionRow(title="No profiles yet",
                                   subtitle="Click + to create one")
@@ -235,6 +969,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         for name, p in profs.items():
             row = Adw.ActionRow(title=name, subtitle=self._describe(p))
+            row.set_activatable(True)
+            row.connect("activated", lambda r, prof=p: self.preview.set_profile(prof))
+
             if name == active:
                 check = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
                 row.add_prefix(check)
@@ -271,8 +1008,14 @@ class MainWindow(Adw.ApplicationWindow):
             return f"Solid · {p.get('color1','')}"
         if t == "alternate":
             return f"Alternate · {p.get('color1','')} / {p.get('color2','')}"
+        if t == "checker":
+            return f"Checkerboard · {p.get('color1','')} / {p.get('color2','')}"
         if t == "gradient":
-            return f"Gradient · {p.get('color1','')} → {p.get('color2','')}"
+            shape = p.get("shape", "linear").capitalize()
+            return f"{shape} Gradient · {p.get('color1','')} → {p.get('color2','')}"
+        if t in ("custom", "per-key"):
+            keys = p.get("keys", {})
+            return f"Per-Key · {len(keys)} key groups customized"
         if t == "off":
             return "Off"
         return t
@@ -317,7 +1060,7 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present()
 
     def _apply(self, name):
-        rc = subprocess.call(["pkexec", HELPER, "apply-profile", name])
+        rc = subprocess.call([HELPER, "apply-profile", name]) if os.access(HELPER, os.X_OK) else subprocess.call(["pkexec", HELPER, "apply-profile", name])
         if rc == 0:
             self.data = load_profiles()
             self._rebuild()
@@ -325,7 +1068,6 @@ class MainWindow(Adw.ApplicationWindow):
             toast = Adw.Toast.new("Failed to apply profile")
             # MainWindow has no ToastOverlay wired; print fallback
             print("apply-profile failed", rc)
-
 
 class FusionApp(Adw.Application):
     def __init__(self):
@@ -335,7 +1077,6 @@ class FusionApp(Adw.Application):
     def do_activate(self):
         win = MainWindow(self)
         win.present()
-
 
 if __name__ == "__main__":
     app = FusionApp()
