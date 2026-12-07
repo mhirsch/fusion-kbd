@@ -5,10 +5,14 @@ Generate a 512-byte Fusion RGB keyboard payload.
 Usage:
   kb-mkpayload solid FF6600           -> all keys one color (# optional)
   kb-mkpayload alternate FF0000 0000FF -> alternating two colors
+  kb-mkpayload checker FF0000 0000FF   -> checkerboard pattern across keys
   kb-mkpayload gradient FF0000 0000FF  -> gradient across keys
+  kb-mkpayload set-key <key|group> #HEX in <in.bin> out <out.bin>
+  kb-mkpayload set-keys <k1>=#HEX <k2>=#HEX ... in <in.bin> out <out.bin>
+  kb-mkpayload list-keys
   Add: out <file.bin>                  -> write to file instead of stdout
 """
-import sys
+import sys, os
 
 # Key map: slot index -> key name (128 slots, 'no' = unused/padding)
 KEYMAP = [
@@ -35,6 +39,28 @@ KEYMAP = [
     'num_enter','no','num_plus','no','num_minus','end',
     'no','no','no','no','no','no','no','no'
 ]
+
+# Physical 6 rows x 21 columns matrix for Gigabyte AERO 15 / 17 (1044:7a3f)
+GIGABYTE_KEY_MAP = [
+    [  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
+    [  7,  19,  25,  31,  37,  43,  49,  55,  61,  67,  73,  85,  -1,  91,  -1,  97, 103, 109, 114,  -1,  -1],
+    [  8,  14,  20,  26,  32,  38,  44,  50,  56,  62,  68,  74,  92,  -1,  -1,  98, 104, 110,  -1,  -1,  -1],
+    [  9,  15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  75,  81,  87,  -1,  99, 105, 111, 116,  -1,  -1],
+    [ 10,  16,  22,  28,  34,  40,  46,  52,  58,  64,  70,  76,  82,  94,  -1, 100, 106, 112, 118,  -1,  -1],
+    [ 11,  17,  23,  29,  35,  41,  47,  53,  59,  65,  71,  77,  83,  89,  95, 101, 107, 113, 119,  -1,  -1],
+]
+
+KEY_SLOTS = {name: i for i, name in enumerate(KEYMAP) if name != 'no'}
+
+KEY_GROUPS = {
+    "wasd": ["w", "a", "s", "d"],
+    "arrows": ["up", "down", "left", "right"],
+    "fkeys": [f"f{i}" for i in range(1, 13)],
+    "numbers": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+    "modifiers": ["ctrl_l", "ctrl_r", "alt_l", "alt_r", "shift_l", "shift_r", "win", "fn", "menu"],
+    "numpad": ["num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9",
+               "num_slash", "num_star", "num_minus", "num_plus", "num_enter", "num_comma", "numlk"]
+}
 
 def parse_hex(h):
     """Parse a hex color string like #FF6600 or FF6600 into (R, G, B)."""
@@ -79,15 +105,47 @@ def solid(color):
     return make_payload([color] * 128)
 
 def alternate(c1, c2):
-    return make_payload([c1 if i % 2 == 0 else c2 for i in range(128)])
+    slots = [c1] * 128
+    for row in range(6):
+        for col in range(21):
+            idx = GIGABYTE_KEY_MAP[row][col]
+            if idx >= 0:
+                slots[idx] = c1 if (col % 2 == 0) else c2
+    return make_payload(slots)
+
+def checker(c1, c2):
+    slots = [c1] * 128
+    for row in range(6):
+        for col in range(21):
+            idx = GIGABYTE_KEY_MAP[row][col]
+            if idx >= 0:
+                slots[idx] = c1 if ((row + col) % 2 == 0) else c2
+    return make_payload(slots)
 
 def gradient(c1, c2):
     def lerp(a, b, t): return int(a + (b - a) * t)
-    slots = []
-    for i in range(128):
-        t = i / 127.0
-        slots.append(tuple(lerp(c1[j], c2[j], t) for j in range(3)))
+    slots = [c1] * 128
+    for row in range(6):
+        for col in range(21):
+            idx = GIGABYTE_KEY_MAP[row][col]
+            if idx >= 0:
+                t = col / 20.0
+                slots[idx] = tuple(lerp(c1[j], c2[j], t) for j in range(3))
     return make_payload(slots)
+
+def resolve_keys(name):
+    name_l = name.lower()
+    if name_l in KEY_GROUPS:
+        return [KEY_SLOTS[k] for k in KEY_GROUPS[name_l] if k in KEY_SLOTS]
+    elif name_l in KEY_SLOTS:
+        return [KEY_SLOTS[name_l]]
+    try:
+        slot = int(name)
+        if 0 <= slot < 128:
+            return [slot]
+    except ValueError:
+        pass
+    return None
 
 if __name__ == '__main__':
     if len(sys.argv) < 2:
@@ -96,27 +154,43 @@ if __name__ == '__main__':
     cmd = sys.argv[1]
     args = sys.argv[2:]
 
-    # parse optional 'out <file>' at end
+    if cmd == 'list-keys':
+        print("Available Individual Key Names:")
+        keys_list = sorted(list(KEY_SLOTS.keys()))
+        for i in range(0, len(keys_list), 6):
+            print("  " + " ".join(f"{k:<12}" for k in keys_list[i:i+6]))
+        print("\nAvailable Key Groups:")
+        for grp, members in KEY_GROUPS.items():
+            print(f"  {grp:<12} -> {', '.join(members)}")
+        sys.exit(0)
+
+    # parse optional 'out <file>' and 'in <file>'
     outfile = None
-    out_idx = None
-    for i, a in enumerate(args):
-        if a == 'out':
-            out_idx = i
-            break
-    if out_idx is not None:
-        if out_idx + 1 >= len(args):
-            print("Error: 'out' requires a filename argument", file=sys.stderr)
-            sys.exit(1)
-        outfile = args[out_idx + 1]
-        args = args[:out_idx]
+    infile = None
+    if 'out' in args:
+        idx = args.index('out')
+        if idx + 1 < len(args):
+            outfile = args[idx + 1]
+            args = args[:idx] + args[idx+2:]
+    if 'in' in args:
+        idx = args.index('in')
+        if idx + 1 < len(args):
+            infile = args[idx + 1]
+            args = args[:idx] + args[idx+2:]
+
+    buf = bytearray(512)
+    if infile and os.path.exists(infile) and os.path.getsize(infile) == 512:
+        with open(infile, 'rb') as f:
+            buf = bytearray(f.read())
 
     # validate that color args look like hex, not named colors
-    for a in args:
-        if a and not is_hex_color(a):
-            print(f"Error: '{a}' is not a valid hex color.", file=sys.stderr)
-            print(f"Named colors (red, blue, etc.) only work with preset modes.", file=sys.stderr)
-            print(f"For solid/alternate/gradient, use hex: #RRGGBB or RRGGBB (e.g. #FF6600)", file=sys.stderr)
-            sys.exit(1)
+    if cmd in ('solid', 'alternate', 'checker', 'gradient'):
+        for a in args:
+            if a and not is_hex_color(a):
+                print(f"Error: '{a}' is not a valid hex color.", file=sys.stderr)
+                print(f"Named colors (red, blue, etc.) only work with preset modes.", file=sys.stderr)
+                print(f"For solid/alternate/gradient, use hex: #RRGGBB or RRGGBB (e.g. #FF6600)", file=sys.stderr)
+                sys.exit(1)
 
     if cmd == 'solid':
         if len(args) < 1:
@@ -126,13 +200,47 @@ if __name__ == '__main__':
         if len(args) < 2:
             print("Usage: kb-mkpayload alternate #RRGGBB #RRGGBB", file=sys.stderr); sys.exit(1)
         payload = alternate(parse_hex(args[0]), parse_hex(args[1]))
+    elif cmd == 'checker':
+        if len(args) < 2:
+            print("Usage: kb-mkpayload checker #RRGGBB #RRGGBB", file=sys.stderr); sys.exit(1)
+        payload = checker(parse_hex(args[0]), parse_hex(args[1]))
     elif cmd == 'gradient':
         if len(args) < 2:
             print("Usage: kb-mkpayload gradient #RRGGBB #RRGGBB", file=sys.stderr); sys.exit(1)
         payload = gradient(parse_hex(args[0]), parse_hex(args[1]))
+    elif cmd == 'set-key':
+        if len(args) < 2:
+            print("Usage: kb-mkpayload set-key <key|group> #HEX", file=sys.stderr); sys.exit(1)
+        key_arg = args[0]
+        color = parse_hex(args[1])
+        slots = resolve_keys(key_arg)
+        if not slots:
+            print(f"Error: Unknown key or group: '{key_arg}'. Run 'kb list-keys' for names.", file=sys.stderr)
+            sys.exit(1)
+        for s in slots:
+            buf[s*4+1] = color[0]
+            buf[s*4+2] = color[1]
+            buf[s*4+3] = color[2]
+        payload = bytes(buf)
+    elif cmd == 'set-keys':
+        for item in args:
+            if '=' not in item:
+                print(f"Error: Invalid key=color pair: '{item}'. Example: wasd=#FF0000", file=sys.stderr)
+                sys.exit(1)
+            k_name, hex_c = item.split('=', 1)
+            color = parse_hex(hex_c)
+            slots = resolve_keys(k_name)
+            if not slots:
+                print(f"Error: Unknown key or group: '{k_name}'. Run 'kb list-keys' for names.", file=sys.stderr)
+                sys.exit(1)
+            for s in slots:
+                buf[s*4+1] = color[0]
+                buf[s*4+2] = color[1]
+                buf[s*4+3] = color[2]
+        payload = bytes(buf)
     else:
         print(f"Error: Unknown command '{cmd}'", file=sys.stderr)
-        print(f"Valid commands: solid, alternate, gradient", file=sys.stderr)
+        print(f"Valid commands: solid, alternate, checker, gradient, set-key, set-keys, list-keys", file=sys.stderr)
         sys.exit(1)
 
     if outfile:

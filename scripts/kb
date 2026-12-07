@@ -8,7 +8,11 @@
 #   kb <mode> [color] [bright] [spd]  full control        (e.g. kb rainbow green 50 5)
 #   kb solid #RRGGBB                  all keys one hex color
 #   kb alternate #RRGGBB #RRGGBB      alternating two hex colors
+#   kb checker #RRGGBB #RRGGBB        checkerboard pattern across keys
 #   kb gradient #RRGGBB #RRGGBB       gradient across all keys
+#   kb key <key|group> #RRGGBB        set a single key or group (e.g. kb key wasd #FF0000)
+#   kb keys <k1>=#HEX <k2>=#HEX ...   set multiple keys (e.g. kb keys wasd=#F00 space=#0F0)
+#   kb list-keys                      list all supported key names and groups
 #   kb custom-file <file.bin>         raw 512-byte payload file
 #   kb --last                         reapply last saved setting
 #   kb --help                         this help
@@ -22,21 +26,20 @@ declare -A M=(
 # 1=Red, 2=Green, 3=Yellow, 4=Blue, 5=Orange, 6=Purple, 7=Teal/Aqua, 8=Random
 declare -A C=(
   [all]=0 [rainbow]=0
-  [red]=1
-  [green]=2
-  [yellow]=3
-  [blue]=4
-  [orange]=5
-  [purple]=6
-  [teal]=7 [aqua]=7 [cyan]=7
+  [red]=1 [green]=2 [yellow]=3 [blue]=4
+  [orange]=5 [purple]=6 [teal]=7 [aqua]=7 [cyan]=7
   [random]=8
 )
-STATE=/var/lib/fusion-kbd/state
-BIN=/usr/local/bin/fusion-setmode
-CUSTBIN=/usr/local/bin/fusion-setcustom
-MKPAYLOAD=/usr/local/bin/kb-mkpayload
+STATE="${FUSION_STATE:-/var/lib/fusion-kbd/state}"
+BIN="${FUSION_BIN:-/usr/local/bin/fusion-setmode}"
+CUSTBIN="${FUSION_CUSTBIN:-/usr/local/bin/fusion-setcustom}"
+MKPAYLOAD="${FUSION_MKPAYLOAD:-/usr/local/bin/kb-mkpayload}"
 TMPDIR=/tmp/fusion-kbd
-sudo mkdir -p "$TMPDIR" 2>/dev/null
+mkdir -p "$TMPDIR" 2>/dev/null || sudo mkdir -p "$TMPDIR" 2>/dev/null
+
+run_cmd() {
+  "$@" 2>/dev/null || sudo "$@"
+}
 
 usage() {
   cat << 'USAGE'
@@ -46,7 +49,11 @@ Usage:
   kb <mode> [color] [bright] [spd]  full control   (e.g. kb rainbow green 50 5)
   kb solid #RRGGBB                  all keys one hex colour
   kb alternate #RRGGBB #RRGGBB      alternating two hex colours
+  kb checker #RRGGBB #RRGGBB        checkerboard pattern across keys
   kb gradient #RRGGBB #RRGGBB       gradient across all keys
+  kb key <key|group> #RRGGBB        set single key or group (e.g. kb key wasd #FF0000)
+  kb keys <k1>=#HEX <k2>=#HEX ...   set multiple keys (e.g. kb keys wasd=#F00 space=#0F0)
+  kb list-keys                      list all supported key names and groups
   kb custom-file <file.bin>         raw 512-byte payload file
   kb --last                         reapply last saved setting
   kb --help                         this help
@@ -55,6 +62,7 @@ Preset modes:     static breathing fade marquee ripple flash
                   neon rainbow raindrop circle hedge rotate
 Named colours:    red green yellow blue orange purple teal aqua random white
 Hex colours:      use #RRGGBB or RRGGBB format (e.g. #FF6600 or FF6600)
+Key groups:       wasd, arrows, fkeys, numbers, modifiers, numpad
 Brightness:       0-50  (default 50)
 Speed:            1-10  (default 5)
 
@@ -64,8 +72,12 @@ USAGE
 }
 
 save_state() {
-  sudo mkdir -p "$(dirname "$STATE")"
-  echo "$*" | sudo tee "$STATE" >/dev/null
+  if [ -w "$(dirname "$STATE")" ] 2>/dev/null; then
+    echo "$*" > "$STATE"
+  else
+    sudo mkdir -p "$(dirname "$STATE")"
+    echo "$*" | sudo tee "$STATE" >/dev/null
+  fi
 }
 
 # validate a hex color argument and exit with a helpful message if invalid
@@ -83,16 +95,55 @@ check_hex() {
 case "$1" in
   --help|-h) usage; exit 0 ;;
 
+  list-keys)
+    "$MKPAYLOAD" list-keys
+    exit 0
+    ;;
+
   --last)
     [ -r "$STATE" ] || { echo "No saved state."; exit 1; }
     read -r saved < "$STATE"
     if [[ "$saved" == custom:* ]]; then
       file="${saved#custom:}"
       [ -f "$file" ] || { echo "Saved payload file missing: $file" >&2; exit 1; }
-      sudo "$CUSTBIN" "$file"
+      run_cmd "$CUSTBIN" "$file"
     else
-      sudo $BIN $saved
+      run_cmd $BIN $saved
     fi
+    exit $?
+    ;;
+
+  white)
+    # Hardware preset 7 is teal; true white is generated via full RGB matrix
+    tmpfile="$TMPDIR/payload.bin"
+    "$MKPAYLOAD" solid "FFFFFF" out "$tmpfile" || exit 1
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    exit $?
+    ;;
+
+  key)
+    [ -n "$2" ] && [ -n "$3" ] || { echo "Usage: kb key <key_name|group> #RRGGBB (e.g. kb key wasd #FF0000)" >&2; exit 1; }
+    check_hex "$3"
+    tmpfile="$TMPDIR/payload.bin"
+    if [ -f "$tmpfile" ]; then
+      "$MKPAYLOAD" set-key "$2" "$3" in "$tmpfile" out "$tmpfile" || exit 1
+    else
+      "$MKPAYLOAD" set-key "$2" "$3" out "$tmpfile" || exit 1
+    fi
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    exit $?
+    ;;
+
+  keys)
+    shift
+    [ $# -gt 0 ] || { echo "Usage: kb keys <key1>=#HEX <key2>=#HEX ... (e.g. kb keys wasd=#F00 space=#0F0)" >&2; exit 1; }
+    tmpfile="$TMPDIR/payload.bin"
+    if [ -f "$tmpfile" ]; then
+      "$MKPAYLOAD" set-keys "$@" in "$tmpfile" out "$tmpfile" || exit 1
+    else
+      "$MKPAYLOAD" set-keys "$@" out "$tmpfile" || exit 1
+    fi
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
     ;;
 
@@ -106,7 +157,7 @@ case "$1" in
     check_hex "$2"
     tmpfile="$TMPDIR/payload.bin"
     "$MKPAYLOAD" solid "$2" out "$tmpfile" || exit 1
-    sudo "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
     ;;
 
@@ -115,7 +166,16 @@ case "$1" in
     check_hex "$2"; check_hex "$3"
     tmpfile="$TMPDIR/payload.bin"
     "$MKPAYLOAD" alternate "$2" "$3" out "$tmpfile" || exit 1
-    sudo "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    exit $?
+    ;;
+
+  checker)
+    [ -n "$2" ] && [ -n "$3" ] || { echo "Usage: kb checker #RRGGBB #RRGGBB" >&2; exit 1; }
+    check_hex "$2"; check_hex "$3"
+    tmpfile="$TMPDIR/payload.bin"
+    "$MKPAYLOAD" checker "$2" "$3" out "$tmpfile" || exit 1
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
     ;;
 
@@ -124,13 +184,13 @@ case "$1" in
     check_hex "$2"; check_hex "$3"
     tmpfile="$TMPDIR/payload.bin"
     "$MKPAYLOAD" gradient "$2" "$3" out "$tmpfile" || exit 1
-    sudo "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
     ;;
 
   custom-file)
     [ -f "$2" ] || { echo "Error: file not found: $2" >&2; exit 1; }
-    sudo "$CUSTBIN" "$2" && save_state "custom:$2"
+    run_cmd "$CUSTBIN" "$2" && save_state "custom:$2"
     exit $?
     ;;
 
@@ -146,7 +206,7 @@ case "$1" in
     else
       "$MKPAYLOAD" solid "$2" out "$tmpfile" || exit 1
     fi
-    sudo "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
+    run_cmd "$CUSTBIN" "$tmpfile" && save_state "custom:$tmpfile"
     exit $?
     ;;
 
@@ -171,7 +231,7 @@ else
   else
     if [ -n "$2" ] && [[ "$2" != [0-9]* ]]; then
       echo "Error: Unknown color: '$2'" >&2
-      echo "Named colours: red green yellow blue purple aqua white" >&2
+      echo "Named colours: red green yellow blue orange purple teal aqua random white" >&2
       echo "For hex colours use: kb solid #RRGGBB" >&2
       exit 1
     fi
@@ -181,7 +241,7 @@ fi
 bright=${2:-50}
 speed=${3:-5}
 
-sudo "$BIN" "$mode" "$color" "$bright" "$speed"
+run_cmd "$BIN" "$mode" "$color" "$bright" "$speed"
 rc=$?
 [ $rc -eq 0 ] && save_state "$mode $color $bright $speed"
 exit $rc

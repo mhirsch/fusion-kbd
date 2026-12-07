@@ -9,17 +9,61 @@ Commands:
   fusion-kbd-helper preset  <mode> <color> <brightness> <speed>
   fusion-kbd-helper solid     <#RRGGBB>
   fusion-kbd-helper alternate <#RRGGBB> <#RRGGBB>
+  fusion-kbd-helper checker   <#RRGGBB> <#RRGGBB>
   fusion-kbd-helper gradient  <#RRGGBB> <#RRGGBB>
   fusion-kbd-helper off
   fusion-kbd-helper apply-profile <name>   (reads profiles.json)
   fusion-kbd-helper apply-active           (applies the saved active profile)
 """
-import sys, os, json, subprocess, tempfile
+import sys, os, json, subprocess, tempfile, math
 
 SETMODE   = "/usr/local/bin/fusion-setmode"
 SETCUSTOM = "/usr/local/bin/fusion-setcustom"
 MKPAYLOAD = "/usr/local/bin/kb-mkpayload"
 PROFILES  = "/var/lib/fusion-kbd/profiles.json"
+
+# Key map and 6x21 matrix for Gigabyte AERO 15 / 17 (1044:7a3f)
+GIGABYTE_KEY_MAP = [
+    [  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
+    [  7,  19,  25,  31,  37,  43,  49,  55,  61,  67,  73,  85,  -1,  91,  -1,  97, 103, 109, 114,  -1,  -1],
+    [  8,  14,  20,  26,  32,  38,  44,  50,  56,  62,  68,  74,  92,  -1,  -1,  98, 104, 110,  -1,  -1,  -1],
+    [  9,  15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  75,  81,  87,  -1,  99, 105, 111, 116,  -1,  -1],
+    [ 10,  16,  22,  28,  34,  40,  46,  52,  58,  64,  70,  76,  82,  94,  -1, 100, 106, 112, 118,  -1,  -1],
+    [ 11,  17,  23,  29,  35,  41,  47,  53,  59,  65,  71,  77,  83,  89,  95, 101, 107, 113, 119,  -1,  -1],
+]
+
+KEY_SLOTS = {
+    "ctrl_l": 6, "shift_l": 7, "capslock": 8, "tab": 9, "grave": 10, "esc": 11,
+    "fn": 12, "backslash": 13, "a": 14, "q": 15, "1": 16, "f1": 17,
+    "win": 18, "y": 19, "s": 20, "w": 21, "2": 22, "f2": 23,
+    "alt_l": 24, "x": 25, "d": 26, "e": 27, "3": 28, "f3": 29,
+    "c": 31, "f": 32, "r": 33, "4": 34, "f4": 35,
+    "v": 37, "g": 38, "t": 39, "5": 40, "f5": 41,
+    "space": 42, "b": 43, "h": 44, "z": 45, "6": 46, "f6": 47,
+    "n": 49, "j": 50, "u": 51, "7": 52, "f7": 53,
+    "m": 55, "k": 56, "i": 57, "8": 58, "f8": 59,
+    "alt_r": 60, "comma": 61, "l": 62, "o": 63, "9": 64, "f9": 65,
+    "menu": 66, "period": 67, "semicolon": 68, "p": 69, "0": 70, "f10": 71,
+    "ctrl_r": 72, "minus": 73, "quote": 74, "bracket_l": 75, "equal": 76, "f11": 77,
+    "plus": 81, "backtick": 82, "f12": 83,
+    "left": 84, "shift_r": 85, "hash": 86, "break": 89,
+    "down": 90, "up": 91, "enter": 92, "backspace": 94, "delete": 95,
+    "right": 96,
+    "num1": 97, "num4": 98, "num7": 99, "numlk": 100, "home": 101,
+    "num0": 102, "num2": 103, "num5": 104, "num8": 105, "num_slash": 106, "pageup": 107,
+    "num_comma": 108, "num3": 109, "num6": 110, "num9": 111, "num_star": 112, "pagedown": 113,
+    "num_enter": 114, "num_plus": 116, "num_minus": 118, "end": 119
+}
+
+KEY_GROUPS = {
+    "wasd": ["w", "a", "s", "d"],
+    "arrows": ["up", "down", "left", "right"],
+    "fkeys": [f"f{i}" for i in range(1, 13)],
+    "numbers": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+    "modifiers": ["ctrl_l", "ctrl_r", "alt_l", "alt_r", "shift_l", "shift_r", "win", "fn", "menu"],
+    "numpad": ["num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9",
+               "num_slash", "num_star", "num_minus", "num_plus", "num_enter", "num_comma", "numlk"]
+}
 
 VALID_MODES = set(range(0, 14))  # 0..13
 
@@ -36,8 +80,29 @@ def valid_hex(s):
     except ValueError:
         return False
 
+def parse_hex(h):
+    h = h.lstrip('#')
+    return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
+
+def lerp(a, b, t):
+    return int(a + (b - a) * t)
+
+def resolve_keys(name):
+    name_l = name.lower()
+    if name_l in KEY_GROUPS:
+        return [KEY_SLOTS[k] for k in KEY_GROUPS[name_l] if k in KEY_SLOTS]
+    elif name_l in KEY_SLOTS:
+        return [KEY_SLOTS[name_l]]
+    try:
+        slot = int(name)
+        if 0 <= slot < 128:
+            return [slot]
+    except ValueError:
+        pass
+    return []
 
 def run_preset(mode, color, brightness, speed):
     try:
@@ -48,7 +113,7 @@ def run_preset(mode, color, brightness, speed):
         die("preset args must be integers")
     if mode not in VALID_MODES:
         die(f"mode out of range: {mode}")
-    if not (0 <= color <= 7):
+    if not (0 <= color <= 8):
         die(f"color index out of range: {color}")
     return subprocess.call([SETMODE, str(mode), str(color), str(brightness), str(speed)])
 
@@ -67,6 +132,82 @@ def make_and_send(kind, colors):
         try: os.unlink(path)
         except OSError: pass
 
+def make_gradient_2d_and_send(c1_hex, c2_hex, shape="linear", n1=(0.0, 0.5), n2=(1.0, 0.5)):
+    if not valid_hex(c1_hex) or not valid_hex(c2_hex):
+        die("invalid hex color for gradient")
+    c1 = parse_hex(c1_hex)
+    c2 = parse_hex(c2_hex)
+    slots = [c1] * 128
+
+    shape_l = str(shape).lower()
+    is_radial = "radial" in shape_l
+
+    x1, y1 = float(n1[0]), float(n1[1])
+    x2, y2 = float(n2[0]), float(n2[1])
+
+    for r_idx in range(6):
+        for c_idx in range(21):
+            key_slot = GIGABYTE_KEY_MAP[r_idx][c_idx]
+            if key_slot < 0:
+                continue
+            kx = c_idx / 20.0
+            ky = (5 - r_idx) / 5.0
+            if is_radial:
+                r = math.sqrt((x2 - x1)**2 + (y2 - y1)**2)
+                d = math.sqrt((kx - x1)**2 + (ky - y1)**2)
+                t = max(0.0, min(1.0, d / r if r > 0 else 0.0))
+            else:
+                vx = x2 - x1
+                vy = y2 - y1
+                l2 = vx*vx + vy*vy
+                t = max(0.0, min(1.0, ((kx - x1)*vx + (ky - y1)*vy) / l2 if l2 > 0 else 0.0))
+
+            col = tuple(lerp(c1[j], c2[j], t) for j in range(3))
+            slots[key_slot] = col
+
+    buf = bytearray(512)
+    for i, rgb in enumerate(slots):
+        buf[i*4] = 0
+        buf[i*4+1] = rgb[0]
+        buf[i*4+2] = rgb[1]
+        buf[i*4+3] = rgb[2]
+
+    fd, path = tempfile.mkstemp(prefix="fusionkbd_grad_", suffix=".bin")
+    os.write(fd, bytes(buf))
+    os.close(fd)
+    try:
+        return subprocess.call([SETCUSTOM, path])
+    finally:
+        try: os.unlink(path)
+        except OSError: pass
+
+def make_custom_and_send(keys_dict, base_hex="#000000"):
+    base_rgb = parse_hex(base_hex) if valid_hex(base_hex) else (0, 0, 0)
+    buf = bytearray(512)
+    for i in range(128):
+        buf[i*4+1] = base_rgb[0]
+        buf[i*4+2] = base_rgb[1]
+        buf[i*4+3] = base_rgb[2]
+
+    for key_name, hex_code in keys_dict.items():
+        if not valid_hex(hex_code):
+            continue
+        color = parse_hex(hex_code)
+        slots = resolve_keys(key_name)
+        for s in slots:
+            buf[s*4+1] = color[0]
+            buf[s*4+2] = color[1]
+            buf[s*4+3] = color[2]
+
+    fd, path = tempfile.mkstemp(prefix="fusionkbd_custom_", suffix=".bin")
+    os.write(fd, bytes(buf))
+    os.close(fd)
+    try:
+        return subprocess.call([SETCUSTOM, path])
+    finally:
+        try: os.unlink(path)
+        except OSError: pass
+
 def apply_profile_dict(p):
     t = p.get("type", "preset")
     if t == "preset":
@@ -76,8 +217,15 @@ def apply_profile_dict(p):
         return make_and_send("solid", [p["color1"]])
     elif t == "alternate":
         return make_and_send("alternate", [p["color1"], p["color2"]])
+    elif t == "checker":
+        return make_and_send("checker", [p["color1"], p["color2"]])
     elif t == "gradient":
-        return make_and_send("gradient", [p["color1"], p["color2"]])
+        shape = p.get("shape", "linear")
+        n1 = p.get("node1", [0.0, 0.5])
+        n2 = p.get("node2", [1.0, 0.5])
+        return make_gradient_2d_and_send(p["color1"], p["color2"], shape, n1, n2)
+    elif t in ("custom", "per-key"):
+        return make_custom_and_send(p.get("keys", {}), p.get("base_color", "#000000"))
     elif t == "off":
         return run_preset(1, 0, 0, 5)  # static, no color, zero brightness
     else:
@@ -104,9 +252,20 @@ def main():
     elif cmd == "alternate":
         if len(a) != 2: die("usage: alternate <#RRGGBB> <#RRGGBB>")
         sys.exit(make_and_send("alternate", a))
+    elif cmd == "checker":
+        if len(a) != 2: die("usage: checker <#RRGGBB> <#RRGGBB>")
+        sys.exit(make_and_send("checker", a))
     elif cmd == "gradient":
-        if len(a) != 2: die("usage: gradient <#RRGGBB> <#RRGGBB>")
-        sys.exit(make_and_send("gradient", a))
+        if len(a) < 2: die("usage: gradient <#RRGGBB> <#RRGGBB> [linear|radial] [x1 y1 x2 y2]")
+        shape = a[2] if len(a) > 2 else "linear"
+        n1 = [float(a[3]), float(a[4])] if len(a) > 4 else [0.0, 0.5]
+        n2 = [float(a[5]), float(a[6])] if len(a) > 6 else [1.0, 0.5]
+        sys.exit(make_gradient_2d_and_send(a[0], a[1], shape, n1, n2))
+    elif cmd == "custom":
+        if len(a) < 1: die("usage: custom <json_dict> [base_hex]")
+        keys = json.loads(a[0])
+        base = a[1] if len(a) > 1 else "#000000"
+        sys.exit(make_custom_and_send(keys, base))
     elif cmd == "off":
         sys.exit(run_preset(1, 0, 0, 5))
     elif cmd == "apply-profile":
@@ -143,7 +302,7 @@ def main():
         # sanity-check each profile so we don't store junk
         for name, p in data.get("profiles", {}).items():
             t = p.get("type", "preset")
-            if t not in ("preset", "solid", "alternate", "gradient", "off"):
+            if t not in ("preset", "solid", "alternate", "checker", "gradient", "custom", "per-key", "off"):
                 die(f"profile '{name}': bad type {t}")
             for key in ("color1", "color2"):
                 if key in p and not valid_hex(p[key]):
