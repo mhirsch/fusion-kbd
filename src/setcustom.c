@@ -91,14 +91,11 @@ int main(int argc, char **argv) {
   libusb_device_handle *h = libusb_open_device_with_vid_pid(ctx, 0x1044, 0x7a3f);
   if (!h) { printf("Failed to open device. Are you root?\n"); return 1; }
 
-  libusb_set_auto_detach_kernel_driver(h, 0);
   libusb_set_auto_detach_kernel_driver(h, 3);
-  if (libusb_claim_interface(h, 0) < 0) printf("Warning: claim iface 0 failed\n");
   if (libusb_claim_interface(h, 3) < 0) printf("Warning: claim iface 3 failed\n");
 
   int r = send_custom(h, data);
 
-  libusb_release_interface(h, 0);
   libusb_release_interface(h, 3);
   libusb_close(h);
   libusb_exit(ctx);
