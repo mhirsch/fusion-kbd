@@ -227,53 +227,50 @@ def make_custom_and_send(keys_dict, base_hex="#000000"):
         except OSError: pass
 
 
-def read_key_matrix():
-    import usb.core
-    dev = usb.core.find(idVendor=0x1044, idProduct=0x7A3F)
-    if not dev:
-        die("Keyboard 1044:7a3f not found")
-    detached = False
-    if dev.is_kernel_driver_active(3):
-        dev.detach_kernel_driver(3)
-        detached = True
-    try:
+class KeyboardMatrixDevice:
+    def __init__(self):
+        import usb.core
+        self.dev = usb.core.find(idVendor=0x1044, idProduct=0x7A3F)
+        if not self.dev:
+            die("Keyboard 1044:7a3f not found")
+        self.detached = False
+        if self.dev.is_kernel_driver_active(3):
+            self.dev.detach_kernel_driver(3)
+            self.detached = True
+
+    def close(self):
+        if self.detached:
+            try: self.dev.attach_kernel_driver(3)
+            except Exception: pass
+            self.detached = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+    def read_matrix(self):
         cmd = [0x8D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
         cmd.append((0xFF - (sum(cmd) & 0xFF)) & 0xFF)
-        dev.ctrl_transfer(0x21, 0x09, 0x300, 3, cmd)
-        dev.ctrl_transfer(0xA1, 0x01, 0x300, 3, 8)
+        self.dev.ctrl_transfer(0x21, 0x09, 0x300, 3, cmd)
+        self.dev.ctrl_transfer(0xA1, 0x01, 0x300, 3, 8)
         chunks = []
         for _ in range(8):
-            chunks.append(bytes(dev.read(0x85, 64, timeout=1000)))
+            chunks.append(bytes(self.dev.read(0x85, 64, timeout=1000)))
         return bytearray(b"".join(chunks))
-    finally:
-        if detached:
-            try: dev.attach_kernel_driver(3)
-            except Exception: pass
 
-def write_key_matrix(matrix):
-    if len(matrix) != 512:
-        die("Matrix must be exactly 512 bytes")
-    import usb.core, time
-    dev = usb.core.find(idVendor=0x1044, idProduct=0x7A3F)
-    if not dev:
-        die("Keyboard 1044:7a3f not found")
-    detached = False
-    if dev.is_kernel_driver_active(3):
-        dev.detach_kernel_driver(3)
-        detached = True
-    try:
+    def write_matrix(self, matrix):
+        import time
+        if len(matrix) != 512:
+            die("Matrix must be exactly 512 bytes")
         hdr = [0x0D, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00]
         hdr.append((0xFF - (sum(hdr) & 0xFF)) & 0xFF)
-        dev.ctrl_transfer(0x21, 0x09, 0x300, 3, hdr)
+        self.dev.ctrl_transfer(0x21, 0x09, 0x300, 3, hdr)
         time.sleep(0.065)
         for i in range(8):
-            dev.write(0x06, matrix[i*64:(i+1)*64], timeout=1000)
+            self.dev.write(0x06, matrix[i*64:(i+1)*64], timeout=1000)
             time.sleep(0.1)
-        return 0
-    finally:
-        if detached:
-            try: dev.attach_kernel_driver(3)
-            except Exception: pass
 
 def apply_profile_dict(p):
     t = p.get("type", "preset")
@@ -334,39 +331,62 @@ def main():
         base = a[1] if len(a) > 1 else "#000000"
         sys.exit(make_custom_and_send(keys, base))
     elif cmd == "win-status":
-        matrix = read_key_matrix()
-        val = matrix[74]
-        is_locked = (val == 0)
-        print(json.dumps({"winkey": "locked" if is_locked else "unlocked", "slot": 74, "value": val}))
-        sys.exit(1 if is_locked else 0)
+        with KeyboardMatrixDevice() as km:
+            matrix = km.read_matrix()
+            val = matrix[74]
+            is_locked = (val == 0)
+            print(json.dumps({"winkey": "locked" if is_locked else "unlocked", "slot": 74, "value": val}))
+            sys.exit(1 if is_locked else 0)
     elif cmd == "win-unlock":
-        matrix = read_key_matrix()
-        matrix[74] = 0xE3
-        write_key_matrix(matrix)
-        print("Windows key unlocked (0xE3).")
-        sys.exit(0)
+        with KeyboardMatrixDevice() as km:
+            matrix = km.read_matrix()
+            if len(matrix) != 512:
+                die(f"read_matrix returned {len(matrix)} bytes, expected 512")
+            # Mirror the vendor DLL's setWinkeyMode (key-matrix variant):
+            #   unlock -> SetByte2KeyMatrix(72,0)(73,0)(74,0xE3)(75,0) + SetKeyMatrixValue
+            #   lock   -> SetByte2KeyMatrix(72,0)(73,0)(74,0x00)(75,0) + SetKeyMatrixValue
+            # The Win key (slot 18, 18*4=72) occupies bytes 72..75; byte 74 holds
+            # its HID usage code (0xE3 = Left GUI when enabled, 0x00 = disabled).
+            # The DLL zeroes 72/73/75 as well, so write all four, not just 74.
+            matrix[72] = 0x00
+            matrix[73] = 0x00
+            matrix[74] = 0xE3
+            matrix[75] = 0x00
+            km.write_matrix(matrix)
+            print("Windows key unlocked (KeyMatrix[72..75]=00 00 E3 00).")
+            sys.exit(0)
     elif cmd == "win-lock":
-        matrix = read_key_matrix()
-        matrix[74] = 0x00
-        write_key_matrix(matrix)
-        print("Windows key locked (0x00).")
-        sys.exit(0)
+        with KeyboardMatrixDevice() as km:
+            matrix = km.read_matrix()
+            if len(matrix) != 512:
+                die(f"read_matrix returned {len(matrix)} bytes, expected 512")
+            # Lock = disable the Win key's HID usage code (byte 74 -> 0x00) and
+            # clear the rest of its slot, exactly as the vendor DLL does.
+            matrix[72] = 0x00
+            matrix[73] = 0x00
+            matrix[74] = 0x00
+            matrix[75] = 0x00
+            km.write_matrix(matrix)
+            print("Windows key locked (KeyMatrix[72..75]=00 00 00 00).")
+            sys.exit(0)
     elif cmd == "save-keymap":
         if len(a) != 1: die("usage: save-keymap <path>")
-        matrix = read_key_matrix()
-        with open(a[0], "wb") as f:
-            f.write(matrix)
-        print(f"Keymap saved to {a[0]}")
-        sys.exit(0)
+        with KeyboardMatrixDevice() as km:
+            matrix = km.read_matrix()
+            with open(a[0], "wb") as f:
+                f.write(matrix)
+            print(f"Keymap saved to {a[0]}")
+            sys.exit(0)
     elif cmd == "load-keymap":
         if len(a) != 1: die("usage: load-keymap <path>")
         if not os.path.exists(a[0]) or os.path.getsize(a[0]) != 512:
             die("File must exist and be exactly 512 bytes")
         with open(a[0], "rb") as f:
             matrix = f.read()
-        write_key_matrix(bytearray(matrix))
-        print(f"Keymap loaded from {a[0]}")
-        sys.exit(0)
+        with KeyboardMatrixDevice() as km:
+            km.write_matrix(bytearray(matrix))
+            print(f"Keymap loaded from {a[0]}")
+            sys.exit(0)
     elif cmd == "remap-key":
         if len(a) != 2: die("usage: remap-key <slot|key_name> <hid_hex>")
         slot_name, hex_code = a[0], a[1]
@@ -374,12 +394,13 @@ def main():
         if not slots:
             die(f"Unknown key: {slot_name}")
         hid_val = int(hex_code, 16) if hex_code.startswith("0x") else int(hex_code)
-        matrix = read_key_matrix()
-        for s in slots:
-            matrix[s] = hid_val
-        write_key_matrix(matrix)
-        print(f"Remapped {slot_name} to {hex(hid_val)}")
-        sys.exit(0)
+        with KeyboardMatrixDevice() as km:
+            matrix = km.read_matrix()
+            for s in slots:
+                matrix[s] = hid_val
+            km.write_matrix(matrix)
+            print(f"Remapped {slot_name} to {hex(hid_val)}")
+            sys.exit(0)
     elif cmd == "off":
         sys.exit(run_preset(1, 0, 0, 5))
     elif cmd == "apply-profile":

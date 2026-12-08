@@ -134,8 +134,7 @@ case "$1" in
     ;;
 
   win-status)
-    run_cmd "$CUSTBIN" 2>/dev/null
-    run_cmd "$HELPER" win-status 2>/dev/null || "$HELPER" win-status
+    "$HELPER" win-status
     exit $?
     ;;
 
