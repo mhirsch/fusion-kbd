@@ -69,13 +69,14 @@ Usage:
   kb gradient #RRGGBB #RRGGBB       gradient across all keys
   kb key <key|group> #RRGGBB        set single key or group (e.g. kb key wasd #FF0000)
   kb keys <k1>=#HEX <k2>=#HEX ...   set multiple keys (e.g. kb keys wasd=#F00 space=#0F0)
-  kb list-keys                      list all supported key names and groups
-#   kb win-status                     check Windows key lock status
-#   kb win-unlock                     unlock / enable Windows key in hardware
-#   kb win-lock                       lock / disable Windows key in hardware
-#   kb save-keymap <file.bin>         backup 512-byte hardware keymap to file
-#   kb load-keymap <file.bin>         flash 512-byte hardware keymap from file
-#   kb remap-key <slot|key> <hid_hex> remap a key in hardware
+  kb layout                         show detected keyboard layout (US ANSI / UK ISO)
+  kb set-layout <us|uk|auto>        override keyboard layout
+  kb win-status                     check Windows key lock status
+  kb win-unlock                     unlock / enable Windows key in hardware
+  kb win-lock                       lock / disable Windows key in hardware
+  kb save-keymap <file.bin>         backup 512-byte hardware keymap to file
+  kb load-keymap <file.bin>         flash 512-byte hardware keymap from file
+  kb remap-key <slot|key> <hid_hex> remap a key in hardware
   kb custom-file <file.bin>         raw 512-byte payload file
   kb --last                         reapply last saved setting
   kb --help                         this help
@@ -132,6 +133,17 @@ case "$1" in
     fi
     exit $?
     ;;
+  layout)
+    "$MKPAYLOAD" layout
+    exit $?
+    ;;
+
+  set-layout)
+    [ -n "$2" ] || { echo "Usage: kb set-layout <us|uk|auto>" >&2; exit 1; }
+    "$HELPER" set-layout "$2"
+    exit $?
+    ;;
+
 
   win-status)
     "$HELPER" win-status

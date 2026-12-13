@@ -48,7 +48,34 @@ GIGABYTE_KEY_MAP = [
     [ 11,  17,  23,  29,  35,  41,  47,  53,  59,  65,  71,  77,  83,  89,  95, 101, 107, 113, 119,  -1,  -1],
 ]
 
-KEY_SLOTS = {
+import re
+
+def detect_layout():
+    env = os.environ.get("FUSION_KBD_LAYOUT")
+    if env: return env.strip().lower(), "environment variable ($FUSION_KBD_LAYOUT)"
+    cfg = os.path.expanduser("~/.config/fusion-kbd/layout")
+    if os.path.exists(cfg):
+        try:
+            with open(cfg) as f:
+                c = f.read().strip().lower()
+                if c: return c, f"config file ({cfg})"
+        except Exception: pass
+    try:
+        out = subprocess.check_output(["localectl", "status"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"X11 Layout:\s*(\S+)", out)
+        if m: return m.group(1).lower(), "system (localectl)"
+    except Exception: pass
+    try:
+        out = subprocess.check_output(["setxkbmap", "-query"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"layout:\s*(\S+)", out)
+        if m: return m.group(1).lower(), "system (setxkbmap)"
+    except Exception: pass
+    return "us", "default fallback (us)"
+
+CURRENT_LAYOUT, LAYOUT_SOURCE = detect_layout()
+IS_UK = CURRENT_LAYOUT in ("uk", "gb", "en_gb")
+
+KEY_SLOTS_UK = {
     "ctrl_l": 6, "shift_l": 7, "capslock": 8, "tab": 9, "grave": 10, "esc": 11,
     "fn": 12, "backslash": 13, "a": 14, "q": 15, "1": 16, "f1": 17,
     "win": 18, "y": 19, "s": 20, "w": 21, "2": 22, "f2": 23,
@@ -71,9 +98,45 @@ KEY_SLOTS = {
     "num_enter": 114, "num_plus": 116, "num_minus": 118, "end": 119
 }
 
+KEY_SLOTS_US = {
+    "ctrl_l": 6, "shift_l": 7, "capslock": 8, "tab": 9, "grave": 10, "esc": 11,
+    "fn": 12, "a": 14, "q": 15, "1": 16, "f1": 17,
+    "win": 18, "y": 19, "s": 20, "w": 21, "2": 22, "f2": 23,
+    "alt_l": 24, "x": 25, "d": 26, "e": 27, "3": 28, "f3": 29,
+    "c": 31, "f": 32, "r": 33, "4": 34, "f4": 35,
+    "v": 37, "g": 38, "t": 39, "5": 40, "f5": 41,
+    "space": 42, "b": 43, "h": 44, "z": 45, "6": 46, "f6": 47,
+    "n": 49, "j": 50, "u": 51, "7": 52, "f7": 53,
+    "m": 55, "k": 56, "i": 57, "8": 58, "f8": 59,
+    "alt_r": 60, "comma": 61, "l": 62, "o": 63, "9": 64, "f9": 65,
+    "menu": 66, "period": 67, "semicolon": 68, "p": 69, "0": 70, "f10": 71,
+    "ctrl_r": 72, "slash": 73, "quote": 74, "bracket_l": 75, "minus": 76, "f11": 77,
+    "bracket_r": 81, "equal": 82, "f12": 83,
+    "left": 84, "shift_r": 85, "backslash": 87, "break": 89,
+    "down": 90, "up": 91, "enter": 92, "backspace": 94, "delete": 95,
+    "right": 96,
+    "num1": 97, "num4": 98, "num7": 99, "numlk": 100, "home": 101,
+    "num0": 102, "num2": 103, "num5": 104, "num8": 105, "num_slash": 106, "pageup": 107,
+    "num_comma": 108, "num3": 109, "num6": 110, "num9": 111, "num_star": 112, "pagedown": 113,
+    "num_enter": 114, "num_plus": 116, "num_minus": 118, "end": 119
+}
+
+KEY_SLOTS = KEY_SLOTS_UK if IS_UK else KEY_SLOTS_US
+
+ALIASES_US = {
+    "backtick": 10,
+    "tilde": 10,
+    "plus": 82,
+}
+ALIASES_UK = {
+    "backtick": 82,
+    "tilde": 10,
+    "plus": 81,
+}
+ALIASES = ALIASES_UK if IS_UK else ALIASES_US
+
 KEY_GROUPS = {
     "wasd": ["w", "a", "s", "d"],
-    "arrows": ["up", "down", "left", "right"],
     "fkeys": [f"f{i}" for i in range(1, 13)],
     "numbers": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
     "modifiers": ["ctrl_l", "ctrl_r", "alt_l", "alt_r", "shift_l", "shift_r", "win", "fn", "menu"],
@@ -110,6 +173,8 @@ def resolve_keys(name):
     name_l = name.lower()
     if name_l in KEY_GROUPS:
         return [KEY_SLOTS[k] for k in KEY_GROUPS[name_l] if k in KEY_SLOTS]
+    elif name_l in ALIASES:
+        return [ALIASES[name_l]]
     elif name_l in KEY_SLOTS:
         return [KEY_SLOTS[name_l]]
     try:
@@ -446,6 +511,31 @@ def main():
         with open(PROFILES, "w") as f:
             json.dump(data, f, indent=2)
         os.chmod(PROFILES, 0o644)
+    elif cmd == "layout":
+        print(f"Current layout: {CURRENT_LAYOUT} ({LAYOUT_SOURCE})")
+        print(f"Keymap mode: {'UK (ISO)' if IS_UK else 'US (ANSI)'}")
+        sys.exit(0)
+    elif cmd == "set-layout":
+        if len(a) != 1: die("usage: set-layout <us|uk|auto>")
+        target = a[0].strip().lower()
+        cfg_dir = os.path.expanduser("~/.config/fusion-kbd")
+        cfg_path = os.path.join(cfg_dir, "layout")
+        if target in ("auto", "default", "none"):
+            if os.path.exists(cfg_path):
+                os.unlink(cfg_path)
+            print("Layout override removed. Auto-detecting system layout.")
+        elif target in ("us", "ansi"):
+            os.makedirs(cfg_dir, exist_ok=True)
+            with open(cfg_path, "w") as f:
+                f.write("us\n")
+            print(f"Layout set to US (ANSI). Saved to {cfg_path}")
+        elif target in ("uk", "gb", "iso"):
+            os.makedirs(cfg_dir, exist_ok=True)
+            with open(cfg_path, "w") as f:
+                f.write("uk\n")
+            print(f"Layout set to UK (ISO). Saved to {cfg_path}")
+        else:
+            die("Unsupported layout. Choose 'us', 'uk', or 'auto'.")
         sys.exit(0)
     else:
         die(f"unknown command: {cmd}")

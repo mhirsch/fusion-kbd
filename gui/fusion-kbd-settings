@@ -86,8 +86,8 @@ KEYBOARD_LAYOUT = [
         ("Q", 1.0, "q", "alphas"), ("W", 1.0, "w", "wasd"), ("E", 1.0, "e", "alphas"),
         ("R", 1.0, "r", "alphas"), ("T", 1.0, "t", "alphas"), ("Y", 1.0, "y", "alphas"),
         ("U", 1.0, "u", "alphas"), ("I", 1.0, "i", "alphas"), ("O", 1.0, "o", "alphas"),
-        ("P", 1.0, "p", "alphas"), ("[", 1.0, "bracket_l", "alphas"), ("]", 1.0, "plus", "alphas"),
-        ("\\", 1.5, "backtick", "alphas"),
+        ("P", 1.0, "p", "alphas"), ("[", 1.0, "bracket_l", "alphas"), ("]", 1.0, "bracket_r", "alphas"),
+        ("\\", 1.5, "backslash", "alphas"),
         ("7", 1.0, "num7", "numpad"), ("8", 1.0, "num8", "numpad"), ("9", 1.0, "num9", "numpad"),
         ("+", 1.0, "num_plus", "numpad", 2.0)
     ],

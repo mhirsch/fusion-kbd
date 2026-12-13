@@ -14,8 +14,39 @@ Usage:
 """
 import sys, os
 
-# Key map: slot index -> key name (128 slots, 'no' = unused/padding)
-KEYMAP = [
+import subprocess, re
+
+def detect_layout():
+    # 1. Environment variable override
+    env = os.environ.get("FUSION_KBD_LAYOUT")
+    if env: return env.strip().lower(), "environment variable ($FUSION_KBD_LAYOUT)"
+    # 2. User config file
+    cfg = os.path.expanduser("~/.config/fusion-kbd/layout")
+    if os.path.exists(cfg):
+        try:
+            with open(cfg) as f:
+                c = f.read().strip().lower()
+                if c: return c, f"config file ({cfg})"
+        except Exception: pass
+    # 3. localectl query
+    try:
+        out = subprocess.check_output(["localectl", "status"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"X11 Layout:\s*(\S+)", out)
+        if m: return m.group(1).lower(), "system (localectl)"
+    except Exception: pass
+    # 4. setxkbmap query
+    try:
+        out = subprocess.check_output(["setxkbmap", "-query"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"layout:\s*(\S+)", out)
+        if m: return m.group(1).lower(), "system (setxkbmap)"
+    except Exception: pass
+    return "us", "default fallback (us)"
+
+CURRENT_LAYOUT, LAYOUT_SOURCE = detect_layout()
+IS_UK = CURRENT_LAYOUT in ("uk", "gb", "en_gb")
+
+# UK ISO layout (128 slots)
+KEYMAP_UK = [
     'no','no','no','no','no','no',
     'ctrl_l','shift_l','capslock','tab','grave','esc',
     'fn','backslash','a','q','1','f1',
@@ -40,6 +71,34 @@ KEYMAP = [
     'no','no','no','no','no','no','no','no'
 ]
 
+# US ANSI layout (128 slots)
+KEYMAP_US = [
+    'no','no','no','no','no','no',
+    'ctrl_l','shift_l','capslock','tab','grave','esc',
+    'fn','no','a','q','1','f1',
+    'win','y','s','w','2','f2',
+    'alt_l','x','d','e','3','f3',
+    'no','c','f','r','4','f4',
+    'no','v','g','t','5','f5',
+    'space','b','h','z','6','f6',
+    'no','n','j','u','7','f7',
+    'no','m','k','i','8','f8',
+    'alt_r','comma','l','o','9','f9',
+    'menu','period','semicolon','p','0','f10',
+    'ctrl_r','slash','quote','bracket_l','minus','f11',
+    'no','no','no','bracket_r','equal','f12',
+    'left','shift_r','no','backslash','no','break',
+    'down','up','enter','no','backspace','delete',
+    'right',
+    'num1','num4','num7','numlk','home',
+    'num0','num2','num5','num8','num_slash','pageup',
+    'num_comma','num3','num6','num9','num_star','pagedown',
+    'num_enter','no','num_plus','no','num_minus','end',
+    'no','no','no','no','no','no','no','no'
+]
+
+KEYMAP = KEYMAP_UK if IS_UK else KEYMAP_US
+
 # Physical 6 rows x 21 columns matrix for Gigabyte AERO 15 / 17 (1044:7a3f)
 GIGABYTE_KEY_MAP = [
     [  6,  12,  18,  24,  -1,  42,  -1,  -1,  60,  66,  72,  84,  90,  96,  -1, 102,  -1, 108,  -1,  -1,  -1],
@@ -52,6 +111,17 @@ GIGABYTE_KEY_MAP = [
 
 KEY_SLOTS = {name: i for i, name in enumerate(KEYMAP) if name != 'no'}
 
+ALIASES_US = {
+    "backtick": 10,
+    "tilde": 10,
+    "plus": 82,
+}
+ALIASES_UK = {
+    "backtick": 82,
+    "tilde": 10,
+    "plus": 81,
+}
+ALIASES = ALIASES_UK if IS_UK else ALIASES_US
 KEY_GROUPS = {
     "wasd": ["w", "a", "s", "d"],
     "arrows": ["up", "down", "left", "right"],
@@ -137,6 +207,8 @@ def resolve_keys(name):
     name_l = name.lower()
     if name_l in KEY_GROUPS:
         return [KEY_SLOTS[k] for k in KEY_GROUPS[name_l] if k in KEY_SLOTS]
+    elif name_l in ALIASES:
+        return [ALIASES[name_l]]
     elif name_l in KEY_SLOTS:
         return [KEY_SLOTS[name_l]]
     try:
@@ -154,6 +226,11 @@ if __name__ == '__main__':
     cmd = sys.argv[1]
     args = sys.argv[2:]
 
+    if cmd == 'layout':
+        print(f"Current layout: {CURRENT_LAYOUT} ({LAYOUT_SOURCE})")
+        print(f"Keymap mode: {'UK (ISO)' if IS_UK else 'US (ANSI)'}")
+        sys.exit(0)
+
     if cmd == 'list-keys':
         print("Available Individual Key Names:")
         keys_list = sorted(list(KEY_SLOTS.keys()))
@@ -163,7 +240,6 @@ if __name__ == '__main__':
         for grp, members in KEY_GROUPS.items():
             print(f"  {grp:<12} -> {', '.join(members)}")
         sys.exit(0)
-
     # parse optional 'out <file>' and 'in <file>'
     outfile = None
     infile = None
